@@ -109,15 +109,15 @@ fn stdin_is_unavailable(_error: &io::Error) -> bool {
 
 #[cfg(windows)]
 fn main() {
-    let config = match config::Config::load_from_command_line() {
-        Ok(config) => config,
+    let (config, prompt) = match config::Config::load_from_command_line() {
+        Ok(options) => options,
         Err(error) => {
             eprintln!("fwmenu: {error}");
             std::process::exit(2);
         }
     };
 
-    match platform::run(config) {
+    match platform::run(config, prompt) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();
             if writeln!(stdout, "{selection}")
@@ -247,6 +247,8 @@ mod platform {
         input_receiver: Receiver<io::Result<Vec<Candidate>>>,
         input_error: Option<io::Error>,
         config: Config,
+        prompt: String,
+        prompt_width: i32,
         layout: Layout,
         edit: HWND,
         font: HFONT,
@@ -260,8 +262,17 @@ mod platform {
     }
 
     impl App {
-        fn new(config: Config, input_receiver: Receiver<io::Result<Vec<Candidate>>>) -> Self {
+        fn new(
+            config: Config,
+            prompt: String,
+            input_receiver: Receiver<io::Result<Vec<Candidate>>>,
+        ) -> Self {
             let layout = Layout::new(&config);
+            let prompt = if prompt.is_empty() {
+                prompt
+            } else {
+                format!("{prompt}: ")
+            };
             Self {
                 candidates: Vec::new(),
                 matches: Vec::new(),
@@ -273,6 +284,8 @@ mod platform {
                 input_receiver,
                 input_error: None,
                 config,
+                prompt,
+                prompt_width: 0,
                 layout,
                 edit: null_mut(),
                 font: null_mut(),
@@ -356,7 +369,7 @@ mod platform {
         }
     }
 
-    pub(super) fn run(config: Config) -> io::Result<Option<String>> {
+    pub(super) fn run(config: Config, prompt: String) -> io::Result<Option<String>> {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = GetModuleHandleW(null());
@@ -378,7 +391,7 @@ mod platform {
             }
 
             let (input_sender, input_receiver) = mpsc::channel();
-            let mut app = Box::new(App::new(config, input_receiver));
+            let mut app = Box::new(App::new(config, prompt, input_receiver));
             let style = WS_POPUP | WS_CLIPCHILDREN;
             let extended_style = WS_EX_TOPMOST;
             let mut window_rect = RECT {
@@ -486,6 +499,14 @@ mod platform {
                     (DEFAULT_PITCH | FF_DONTCARE).into(),
                     wide(&app.config.font).as_ptr(),
                 );
+                app.prompt_width = measure_text_width(app.font, &app.prompt).min(
+                    (app.config.window_width as i32
+                        - PAD * 2
+                        - app.layout.border_weight * 4
+                        - INPUT_INNER_PADDING * 2
+                        - 40)
+                        .max(0),
+                );
                 app.input_brush = CreateSolidBrush(color(app.config.prompt.background));
                 app.input_border_brush = CreateSolidBrush(color(app.config.prompt_border));
                 app.background_brush = CreateSolidBrush(color(app.config.background));
@@ -508,12 +529,13 @@ mod platform {
                     edit_class.as_ptr(),
                     null(),
                     WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                    PAD + border_weight * 2 + INPUT_INNER_PADDING,
+                    PAD + border_weight * 2 + INPUT_INNER_PADDING + app.prompt_width,
                     input_vertical_padding + border_weight * 2 + INPUT_INNER_PADDING,
                     app.config.window_width as i32
                         - PAD * 2
                         - border_weight * 4
-                        - INPUT_INNER_PADDING * 2,
+                        - INPUT_INNER_PADDING * 2
+                        - app.prompt_width,
                     app.layout.edit_height - border_weight * 2 - INPUT_INNER_PADDING * 2,
                     hwnd,
                     EDIT_ID as *mut c_void,
@@ -535,9 +557,14 @@ mod platform {
                 let input_vertical_padding = app.layout.input_vertical_padding;
                 MoveWindow(
                     app.edit,
-                    PAD + border_weight * 2 + INPUT_INNER_PADDING,
+                    PAD + border_weight * 2 + INPUT_INNER_PADDING + app.prompt_width,
                     input_vertical_padding + border_weight * 2 + INPUT_INNER_PADDING,
-                    (width - PAD * 2 - border_weight * 4 - INPUT_INNER_PADDING * 2).max(1),
+                    (width
+                        - PAD * 2
+                        - border_weight * 4
+                        - INPUT_INNER_PADDING * 2
+                        - app.prompt_width)
+                        .max(1),
                     app.layout.edit_height - border_weight * 2 - INPUT_INNER_PADDING * 2,
                     1,
                 );
@@ -750,6 +777,32 @@ mod platform {
         let border_weight = app.layout.border_weight;
         let content_left = border_weight + PAD;
 
+        if !app.prompt.is_empty() {
+            let prompt_left = PAD + border_weight * 2 + INPUT_INNER_PADDING;
+            let prompt_top =
+                app.layout.input_vertical_padding + border_weight * 2 + INPUT_INNER_PADDING;
+            let edit_content_height =
+                app.layout.edit_height - border_weight * 2 - INPUT_INNER_PADDING * 2;
+            let saved = unsafe { SaveDC(dc) };
+            unsafe {
+                IntersectClipRect(
+                    dc,
+                    prompt_left,
+                    prompt_top,
+                    prompt_left + app.prompt_width,
+                    prompt_top + edit_content_height,
+                );
+            }
+            draw_plain(
+                dc,
+                &app.prompt,
+                prompt_left,
+                prompt_top + (edit_content_height - app.config.font_size as i32) / 2,
+                color(app.config.prompt.foreground),
+            );
+            unsafe { RestoreDC(dc, saved) };
+        }
+
         let list_top = border_weight + app.layout.search_height;
         let rows = app.visible_rows();
         if app.matches.is_empty() && !app.input_pending {
@@ -896,6 +949,26 @@ mod platform {
         }
         let mut size: SIZE = unsafe { zeroed() };
         unsafe { GetTextExtentPoint32W(dc, encoded.as_ptr(), encoded.len() as i32, &mut size) };
+        size.cx
+    }
+
+    unsafe fn measure_text_width(font: HFONT, text: &str) -> i32 {
+        if text.is_empty() {
+            return 0;
+        }
+
+        let dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if dc.is_null() {
+            return 0;
+        }
+        let old_font = unsafe { SelectObject(dc, font as HGDIOBJ) };
+        let encoded: Vec<u16> = text.encode_utf16().collect();
+        let mut size: SIZE = unsafe { zeroed() };
+        unsafe {
+            GetTextExtentPoint32W(dc, encoded.as_ptr(), encoded.len() as i32, &mut size);
+            SelectObject(dc, old_font);
+            DeleteDC(dc);
+        }
         size.cx
     }
 

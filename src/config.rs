@@ -151,11 +151,12 @@ struct RawNonSelectedColors {
 
 impl Config {
     #[cfg(windows)]
-    pub fn load_from_command_line() -> Result<Self, String> {
-        let explicit_path = parse_config_argument(env::args_os().skip(1))?;
+    pub fn load_from_command_line() -> Result<(Self, String), String> {
+        let arguments = parse_arguments(env::args_os().skip(1))?;
+        let explicit_path = arguments.config_path;
         let path = explicit_path.clone().or_else(default_config_path);
 
-        match path {
+        let config = match path {
             Some(path) => match fs::read_to_string(&path) {
                 Ok(json) => {
                     Self::from_json(&json).map_err(|error| format!("{}: {error}", path.display()))
@@ -168,7 +169,8 @@ impl Config {
                 Err(error) => Err(format!("{}: {error}", path.display())),
             },
             None => Ok(Self::default()),
-        }
+        }?;
+        Ok((config, arguments.prompt))
     }
 
     fn from_json(json: &str) -> Result<Self, String> {
@@ -281,11 +283,16 @@ fn merge_colors_with_global(
     );
 }
 
-fn parse_config_argument(
-    args: impl IntoIterator<Item = OsString>,
-) -> Result<Option<PathBuf>, String> {
+#[derive(Debug, PartialEq, Eq)]
+struct Arguments {
+    config_path: Option<PathBuf>,
+    prompt: String,
+}
+
+fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
     let mut args = args.into_iter();
     let mut config_path = None;
+    let mut prompt = None;
     while let Some(argument) = args.next() {
         if argument == "--config" || argument == "-c" {
             if config_path.is_some() {
@@ -307,11 +314,32 @@ fn parse_config_argument(
                 return Err("--config requires a file path".to_owned());
             }
             config_path = Some(PathBuf::from(value));
+        } else if argument == "--prompt" || argument == "-p" {
+            if prompt.is_some() {
+                return Err("--prompt may only be specified once".to_owned());
+            }
+            prompt = Some(
+                args.next()
+                    .ok_or_else(|| "--prompt requires text".to_owned())?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        } else if let Some(value) = argument
+            .to_str()
+            .and_then(|arg| arg.strip_prefix("--prompt="))
+        {
+            if prompt.is_some() {
+                return Err("--prompt may only be specified once".to_owned());
+            }
+            prompt = Some(value.to_owned());
         } else {
             return Err(format!("unknown argument: {}", argument.to_string_lossy()));
         }
     }
-    Ok(config_path)
+    Ok(Arguments {
+        config_path,
+        prompt: prompt.unwrap_or_default(),
+    })
 }
 
 #[cfg(windows)]
@@ -430,15 +458,40 @@ mod tests {
     }
 
     #[test]
-    fn parses_config_argument_forms() {
+    fn parses_command_line_options() {
         assert_eq!(
-            parse_config_argument([OsString::from("--config"), OsString::from("menu.json")])
-                .unwrap(),
-            Some(PathBuf::from("menu.json"))
+            parse_arguments([
+                OsString::from("--config"),
+                OsString::from("menu.json"),
+                OsString::from("--prompt"),
+                OsString::from("Run"),
+            ])
+            .unwrap(),
+            Arguments {
+                config_path: Some(PathBuf::from("menu.json")),
+                prompt: "Run".to_owned(),
+            }
         );
         assert_eq!(
-            parse_config_argument([OsString::from("--config=other.json")]).unwrap(),
-            Some(PathBuf::from("other.json"))
+            parse_arguments([
+                OsString::from("--config=other.json"),
+                OsString::from("--prompt=Choose"),
+            ])
+            .unwrap(),
+            Arguments {
+                config_path: Some(PathBuf::from("other.json")),
+                prompt: "Choose".to_owned(),
+            }
+        );
+        assert_eq!(parse_arguments([]).unwrap().prompt, "");
+        assert!(parse_arguments([OsString::from("--prompt")]).is_err());
+        assert!(
+            parse_arguments([
+                OsString::from("-p"),
+                OsString::from("one"),
+                OsString::from("--prompt=two"),
+            ])
+            .is_err()
         );
     }
 }
