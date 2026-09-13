@@ -197,6 +197,8 @@ mod platform {
     const MSG_ACCEPT: u32 = WM_APP + 5;
     const MSG_CANCEL: u32 = WM_APP + 6;
     const MSG_INPUT_READY: u32 = WM_APP + 7;
+    const MSG_CYCLE_UP: u32 = WM_APP + 8;
+    const MSG_CYCLE_DOWN: u32 = WM_APP + 9;
 
     fn color(rgb: Rgb) -> COLORREF {
         rgb.red as COLORREF | ((rgb.green as COLORREF) << 8) | ((rgb.blue as COLORREF) << 16)
@@ -327,6 +329,21 @@ mod platform {
                 .selected
                 .saturating_add_signed(amount)
                 .min(self.matches.len() - 1);
+            self.keep_selection_visible();
+            unsafe { InvalidateRect(hwnd, null(), 0) };
+        }
+
+        fn cycle_selection(&mut self, hwnd: HWND, backwards: bool) {
+            if self.matches.is_empty() {
+                return;
+            }
+            self.selected = if backwards {
+                self.selected
+                    .checked_sub(1)
+                    .unwrap_or(self.matches.len() - 1)
+            } else {
+                (self.selected + 1) % self.matches.len()
+            };
             self.keep_selection_visible();
             unsafe { InvalidateRect(hwnd, null(), 0) };
         }
@@ -622,6 +639,14 @@ mod platform {
                 app.move_selection(hwnd, app.visible_rows() as isize);
                 0
             }
+            MSG_CYCLE_UP => {
+                app.cycle_selection(hwnd, true);
+                0
+            }
+            MSG_CYCLE_DOWN => {
+                app.cycle_selection(hwnd, false);
+                0
+            }
             MSG_ACCEPT => {
                 app.accept(hwnd);
                 0
@@ -692,8 +717,8 @@ mod platform {
                 VK_DOWN => Some(MSG_MOVE_DOWN),
                 VK_PRIOR => Some(MSG_PAGE_UP),
                 VK_NEXT => Some(MSG_PAGE_DOWN),
-                VK_TAB if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => Some(MSG_MOVE_UP),
-                VK_TAB => Some(MSG_MOVE_DOWN),
+                VK_TAB if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => Some(MSG_CYCLE_UP),
+                VK_TAB => Some(MSG_CYCLE_DOWN),
                 VK_RETURN => Some(MSG_ACCEPT),
                 VK_ESCAPE => Some(MSG_CANCEL),
                 key if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 && key == b'P' as u16 => {
