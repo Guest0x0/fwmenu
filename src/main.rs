@@ -155,10 +155,10 @@ mod platform {
     use windows_sys::Win32::Graphics::Gdi::{
         BeginPaint, BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC,
         CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DeleteDC, DeleteObject,
-        DrawTextW, EndPaint, FF_DONTCARE, FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC,
-        HFONT, HGDIOBJ, IntersectClipRect, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
-        RestoreDC, SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
-        TextOutW, UpdateWindow,
+        EndPaint, FF_DONTCARE, FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC, HFONT,
+        HGDIOBJ, IntersectClipRect, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC,
+        SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+        UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::HiDpi::{
@@ -206,8 +206,6 @@ mod platform {
         edit_height: i32,
         input_vertical_padding: i32,
         search_height: i32,
-        status_height: i32,
-        footer_height: i32,
         row_height: i32,
         candidate_bottom_padding: i32,
         client_height: i32,
@@ -220,22 +218,15 @@ mod platform {
             let edit_height = (font_size + 11).max(26) + border_weight * 2;
             let input_vertical_padding = edit_height / 3;
             let search_height = edit_height + input_vertical_padding * 2;
-            let status_height = (font_size + 7).max(22);
-            let footer_height = (font_size + 9).max(26);
             let candidate_bottom_padding = font_size / 3;
             let row_height = (font_size + 12).max(28) + candidate_bottom_padding;
-            let client_height = border_weight * 2
-                + search_height
-                + status_height
-                + footer_height
-                + row_height * config.candidate_count as i32;
+            let client_height =
+                border_weight * 2 + search_height + row_height * config.candidate_count as i32;
             Self {
                 border_weight,
                 edit_height,
                 input_vertical_padding,
                 search_height,
-                status_height,
-                footer_height,
                 row_height,
                 candidate_bottom_padding,
                 client_height,
@@ -613,13 +604,10 @@ mod platform {
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let y = hiword(lparam as usize) as i16 as i32;
-                let list_top =
-                    app.layout.border_weight + app.layout.search_height + app.layout.status_height;
+                let list_top = app.layout.border_weight + app.layout.search_height;
                 let mut client: RECT = unsafe { zeroed() };
                 unsafe { GetClientRect(hwnd, &mut client) };
-                if y >= list_top
-                    && y < client.bottom - app.layout.border_weight - app.layout.footer_height
-                {
+                if y >= list_top && y < client.bottom - app.layout.border_weight {
                     let row = ((y - list_top) / app.layout.row_height) as usize + app.first_visible;
                     if row < app.matches.len() {
                         app.selected = row;
@@ -752,26 +740,12 @@ mod platform {
             SetBkMode(dc, TRANSPARENT as i32);
         }
 
-        let status = if app.input_pending {
-            String::new()
-        } else if app.matches.len() == 1 {
-            "1 match".to_owned()
-        } else {
-            format!("{} matches", app.matches.len())
-        };
         let normal_foreground = color(app.config.foreground);
         let selected_foreground = color(app.config.selected.foreground);
         let border_weight = app.layout.border_weight;
         let content_left = border_weight + PAD;
-        draw_plain(
-            dc,
-            &status,
-            content_left,
-            border_weight + app.layout.search_height + 2,
-            normal_foreground,
-        );
 
-        let list_top = border_weight + app.layout.search_height + app.layout.status_height;
+        let list_top = border_weight + app.layout.search_height;
         let rows = app.visible_rows();
         if app.matches.is_empty() && !app.input_pending {
             draw_plain(
@@ -856,22 +830,7 @@ mod platform {
             }
         }
 
-        let hint = "Enter select   Esc cancel   ↑↓ / Tab navigate";
-        let mut hint_rect = RECT {
-            left: content_left,
-            top: height - border_weight - app.layout.footer_height,
-            right: width - content_left,
-            bottom: height - border_weight,
-        };
         unsafe {
-            SetTextColor(dc, normal_foreground);
-            DrawTextW(
-                dc,
-                wide(hint).as_ptr(),
-                -1,
-                &mut hint_rect,
-                0x0000_0004 | 0x0000_0020 | 0x0000_0001,
-            );
             BitBlt(target_dc, 0, 0, width, height, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old_font);
             SelectObject(dc, old_bitmap);
