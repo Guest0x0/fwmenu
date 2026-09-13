@@ -100,7 +100,7 @@ fn main() {
         }
     };
 
-    match read_stdin().and_then(|candidates| platform::run(candidates, config)) {
+    match platform::run(config) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();
             if writeln!(stdout, "{selection}")
@@ -131,6 +131,8 @@ mod platform {
     use std::io;
     use std::mem::zeroed;
     use std::ptr::{null, null_mut};
+    use std::sync::mpsc::{self, Receiver, TryRecvError};
+    use std::thread;
 
     use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::{
@@ -139,7 +141,7 @@ mod platform {
         DrawTextW, EndPaint, FF_DONTCARE, FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC,
         HFONT, HGDIOBJ, IntersectClipRect, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT,
         RestoreDC, SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT,
-        TextOutW,
+        TextOutW, UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::HiDpi::{
@@ -154,9 +156,9 @@ mod platform {
         AdjustWindowRectEx, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
         DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect,
         GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-        IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostQuitMessage, RegisterClassW, SM_CXSCREEN,
-        SM_CYSCREEN, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
-        TranslateMessage, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT,
+        IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW,
+        SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+        ShowWindow, TranslateMessage, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT,
         WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
         WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WNDCLASSW,
         WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_TOPMOST, WS_POPUP,
@@ -176,6 +178,7 @@ mod platform {
     const MSG_PAGE_DOWN: u32 = WM_APP + 4;
     const MSG_ACCEPT: u32 = WM_APP + 5;
     const MSG_CANCEL: u32 = WM_APP + 6;
+    const MSG_INPUT_READY: u32 = WM_APP + 7;
 
     fn color(rgb: Rgb) -> COLORREF {
         rgb.red as COLORREF | ((rgb.green as COLORREF) << 8) | ((rgb.blue as COLORREF) << 16)
@@ -221,6 +224,9 @@ mod platform {
         selected: usize,
         first_visible: usize,
         chosen: Option<String>,
+        input_pending: bool,
+        input_receiver: Receiver<io::Result<Vec<Candidate>>>,
+        input_error: Option<io::Error>,
         config: Config,
         layout: Layout,
         edit: HWND,
@@ -231,16 +237,18 @@ mod platform {
     }
 
     impl App {
-        fn new(candidates: Vec<Candidate>, config: Config) -> Self {
-            let matches = fuzzy_matches(&candidates, "");
+        fn new(config: Config, input_receiver: Receiver<io::Result<Vec<Candidate>>>) -> Self {
             let layout = Layout::new(&config);
             Self {
-                candidates,
-                matches,
+                candidates: Vec::new(),
+                matches: Vec::new(),
                 query: String::new(),
                 selected: 0,
                 first_visible: 0,
                 chosen: None,
+                input_pending: true,
+                input_receiver,
+                input_error: None,
                 config,
                 layout,
                 edit: null_mut(),
@@ -309,7 +317,7 @@ mod platform {
         }
     }
 
-    pub(super) fn run(candidates: Vec<Candidate>, config: Config) -> io::Result<Option<String>> {
+    pub(super) fn run(config: Config) -> io::Result<Option<String>> {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = GetModuleHandleW(null());
@@ -330,7 +338,8 @@ mod platform {
                 return Err(io::Error::last_os_error());
             }
 
-            let mut app = Box::new(App::new(candidates, config));
+            let (input_sender, input_receiver) = mpsc::channel();
+            let mut app = Box::new(App::new(config, input_receiver));
             let style = WS_POPUP | WS_BORDER | WS_CLIPCHILDREN;
             let extended_style = WS_EX_TOPMOST;
             let mut window_rect = RECT {
@@ -368,6 +377,16 @@ mod platform {
             ShowWindow(hwnd, SW_SHOW);
             SetForegroundWindow(hwnd);
             SetFocus(app.edit);
+            UpdateWindow(hwnd);
+
+            let window_handle = hwnd as usize;
+            let _input_thread = thread::Builder::new()
+                .name("fwmenu-stdin".to_owned())
+                .spawn(move || {
+                    if input_sender.send(super::read_stdin()).is_ok() {
+                        PostMessageW(window_handle as HWND, MSG_INPUT_READY, 0, 0);
+                    }
+                })?;
 
             let mut message: MSG = zeroed();
             loop {
@@ -381,7 +400,11 @@ mod platform {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            Ok(app.chosen.take())
+            if let Some(error) = app.input_error.take() {
+                Err(error)
+            } else {
+                Ok(app.chosen.take())
+            }
         }
     }
 
@@ -474,6 +497,28 @@ mod platform {
                 InvalidateRect(hwnd, null(), 0);
                 0
             },
+            MSG_INPUT_READY => {
+                match app.input_receiver.try_recv() {
+                    Ok(Ok(candidates)) => {
+                        app.input_pending = false;
+                        app.candidates = candidates;
+                        app.refresh();
+                        unsafe { InvalidateRect(hwnd, null(), 0) };
+                    }
+                    Ok(Err(error)) => {
+                        app.input_error = Some(error);
+                        unsafe { DestroyWindow(hwnd) };
+                    }
+                    Err(TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => {
+                        app.input_error = Some(io::Error::other(
+                            "stdin reader stopped before returning candidates",
+                        ));
+                        unsafe { DestroyWindow(hwnd) };
+                    }
+                }
+                0
+            }
             MSG_MOVE_UP => {
                 app.move_selection(hwnd, -1);
                 0
@@ -595,7 +640,9 @@ mod platform {
             SetBkMode(dc, TRANSPARENT as i32);
         }
 
-        let status = if app.matches.len() == 1 {
+        let status = if app.input_pending {
+            String::new()
+        } else if app.matches.len() == 1 {
             "1 match".to_owned()
         } else {
             format!("{} matches", app.matches.len())
@@ -612,7 +659,7 @@ mod platform {
 
         let list_top = app.layout.search_height + app.layout.status_height;
         let rows = app.visible_rows();
-        if app.matches.is_empty() {
+        if app.matches.is_empty() && !app.input_pending {
             draw_plain(dc, "No matches", PAD, list_top + 8, normal_foreground);
         } else {
             for (visual_row, found) in app
