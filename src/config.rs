@@ -1,0 +1,284 @@
+use std::ffi::OsString;
+use std::fmt;
+use std::path::PathBuf;
+
+#[cfg(windows)]
+use std::{env, fs, path::Path};
+
+use serde::de::{self, Visitor};
+use serde::{Deserialize, Deserializer};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgb {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+}
+
+impl Rgb {
+    const fn new(red: u8, green: u8, blue: u8) -> Self {
+        Self { red, green, blue }
+    }
+}
+
+impl<'de> Deserialize<'de> for Rgb {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RgbVisitor;
+
+        impl Visitor<'_> for RgbVisitor {
+            type Value = Rgb;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a color in #RRGGBB format")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if value.len() != 7 || !value.starts_with('#') {
+                    return Err(E::custom("color must use #RRGGBB format"));
+                }
+                let component = |range| {
+                    u8::from_str_radix(&value[range], 16)
+                        .map_err(|_| E::custom("color must use hexadecimal #RRGGBB format"))
+                };
+                Ok(Rgb::new(
+                    component(1..3)?,
+                    component(3..5)?,
+                    component(5..7)?,
+                ))
+            }
+        }
+
+        deserializer.deserialize_str(RgbVisitor)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Colors {
+    pub background: Rgb,
+    pub foreground: Rgb,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Config {
+    pub prompt: Colors,
+    pub selected: Colors,
+    pub non_selected: Colors,
+    pub font: String,
+    pub font_size: u32,
+    pub window_width: u32,
+    pub candidate_count: usize,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            prompt: Colors {
+                background: Rgb::new(42, 42, 48),
+                foreground: Rgb::new(238, 238, 242),
+            },
+            selected: Colors {
+                background: Rgb::new(53, 61, 79),
+                foreground: Rgb::new(104, 151, 255),
+            },
+            non_selected: Colors {
+                background: Rgb::new(30, 30, 34),
+                foreground: Rgb::new(238, 238, 242),
+            },
+            font: "Segoe UI".to_owned(),
+            font_size: 19,
+            window_width: 720,
+            candidate_count: 10,
+        }
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawConfig {
+    prompt: Option<RawColors>,
+    selected: Option<RawColors>,
+    non_selected: Option<RawColors>,
+    font: Option<String>,
+    font_size: Option<u32>,
+    window_width: Option<u32>,
+    candidate_count: Option<usize>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawColors {
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+}
+
+impl Config {
+    #[cfg(windows)]
+    pub fn load_from_command_line() -> Result<Self, String> {
+        let explicit_path = parse_config_argument(env::args_os().skip(1))?;
+        let path = explicit_path.clone().or_else(default_config_path);
+
+        match path {
+            Some(path) => match fs::read_to_string(&path) {
+                Ok(json) => {
+                    Self::from_json(&json).map_err(|error| format!("{}: {error}", path.display()))
+                }
+                Err(error)
+                    if explicit_path.is_none() && error.kind() == std::io::ErrorKind::NotFound =>
+                {
+                    Ok(Self::default())
+                }
+                Err(error) => Err(format!("{}: {error}", path.display())),
+            },
+            None => Ok(Self::default()),
+        }
+    }
+
+    fn from_json(json: &str) -> Result<Self, String> {
+        let raw: RawConfig = serde_json::from_str(json).map_err(|error| error.to_string())?;
+        let mut config = Self::default();
+        merge_colors(&mut config.prompt, raw.prompt);
+        merge_colors(&mut config.selected, raw.selected);
+        merge_colors(&mut config.non_selected, raw.non_selected);
+
+        if let Some(font) = raw.font {
+            config.font = font;
+        }
+        if let Some(font_size) = raw.font_size {
+            config.font_size = font_size;
+        }
+        if let Some(window_width) = raw.window_width {
+            config.window_width = window_width;
+        }
+        if let Some(candidate_count) = raw.candidate_count {
+            config.candidate_count = candidate_count;
+        }
+        config.validate()?;
+        Ok(config)
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if self.font.trim().is_empty() {
+            return Err("font must not be empty".to_owned());
+        }
+        if !(6..=96).contains(&self.font_size) {
+            return Err("font_size must be between 6 and 96".to_owned());
+        }
+        if !(200..=16_384).contains(&self.window_width) {
+            return Err("window_width must be between 200 and 16384".to_owned());
+        }
+        if !(1..=100).contains(&self.candidate_count) {
+            return Err("candidate_count must be between 1 and 100".to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn merge_colors(colors: &mut Colors, raw: Option<RawColors>) {
+    if let Some(raw) = raw {
+        if let Some(background) = raw.background {
+            colors.background = background;
+        }
+        if let Some(foreground) = raw.foreground {
+            colors.foreground = foreground;
+        }
+    }
+}
+
+fn parse_config_argument(
+    args: impl IntoIterator<Item = OsString>,
+) -> Result<Option<PathBuf>, String> {
+    let mut args = args.into_iter();
+    let mut config_path = None;
+    while let Some(argument) = args.next() {
+        if argument == "--config" || argument == "-c" {
+            if config_path.is_some() {
+                return Err("--config may only be specified once".to_owned());
+            }
+            config_path = Some(
+                args.next()
+                    .map(PathBuf::from)
+                    .ok_or_else(|| "--config requires a file path".to_owned())?,
+            );
+        } else if let Some(value) = argument
+            .to_str()
+            .and_then(|arg| arg.strip_prefix("--config="))
+        {
+            if config_path.is_some() {
+                return Err("--config may only be specified once".to_owned());
+            }
+            if value.is_empty() {
+                return Err("--config requires a file path".to_owned());
+            }
+            config_path = Some(PathBuf::from(value));
+        } else {
+            return Err(format!("unknown argument: {}", argument.to_string_lossy()));
+        }
+    }
+    Ok(config_path)
+}
+
+#[cfg(windows)]
+fn default_config_path() -> Option<PathBuf> {
+    let home = if cfg!(windows) {
+        env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))
+    } else {
+        env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))
+    }?;
+    Some(Path::new(&home).join(".config").join("fwmenu.config.json"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_json_overrides_defaults() {
+        let config = Config::from_json(
+            r##"{
+                "prompt": { "background": "#112233" },
+                "font": "Consolas",
+                "font_size": 22,
+                "window_width": 900,
+                "candidate_count": 7
+            }"##,
+        )
+        .unwrap();
+
+        assert_eq!(config.prompt.background, Rgb::new(0x11, 0x22, 0x33));
+        assert_eq!(
+            config.prompt.foreground,
+            Config::default().prompt.foreground
+        );
+        assert_eq!(config.font, "Consolas");
+        assert_eq!(config.font_size, 22);
+        assert_eq!(config.window_width, 900);
+        assert_eq!(config.candidate_count, 7);
+    }
+
+    #[test]
+    fn invalid_values_are_rejected() {
+        assert!(Config::from_json(r#"{ "font_size": 0 }"#).is_err());
+        assert!(Config::from_json(r#"{ "window_width": 100 }"#).is_err());
+        assert!(Config::from_json(r#"{ "candidate_count": 0 }"#).is_err());
+        assert!(Config::from_json(r#"{ "prompt": { "foreground": "red" } }"#).is_err());
+    }
+
+    #[test]
+    fn parses_config_argument_forms() {
+        assert_eq!(
+            parse_config_argument([OsString::from("--config"), OsString::from("menu.json")])
+                .unwrap(),
+            Some(PathBuf::from("menu.json"))
+        );
+        assert_eq!(
+            parse_config_argument([OsString::from("--config=other.json")]).unwrap(),
+            Some(PathBuf::from("other.json"))
+        );
+    }
+}

@@ -5,6 +5,8 @@ use std::io::Write;
 
 use skim::fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 
+mod config;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Candidate {
     text: String,
@@ -90,7 +92,15 @@ fn read_stdin() -> io::Result<Vec<Candidate>> {
 
 #[cfg(windows)]
 fn main() {
-    match read_stdin().and_then(platform::run) {
+    let config = match config::Config::load_from_command_line() {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("fwmenu: {error}");
+            std::process::exit(2);
+        }
+    };
+
+    match read_stdin().and_then(|candidates| platform::run(candidates, config)) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();
             if writeln!(stdout, "{selection}")
@@ -141,11 +151,11 @@ mod platform {
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow,
-        DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetMessageW,
-        GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW,
-        LoadCursorW, MSG, MoveWindow, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
-        SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
+        AdjustWindowRectEx, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
+        DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect,
+        GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
+        IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostQuitMessage, RegisterClassW, SM_CXSCREEN,
+        SM_CYSCREEN, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW, ShowWindow,
         TranslateMessage, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT,
         WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
         WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WNDCLASSW,
@@ -154,16 +164,11 @@ mod platform {
     };
 
     use super::{Candidate, Match, fuzzy_matches};
+    use crate::config::{Config, Rgb};
 
     const CLASS_NAME: &str = "fwmenu.window";
     const EDIT_ID: usize = 100;
-    const SEARCH_HEIGHT: i32 = 58;
-    const STATUS_HEIGHT: i32 = 24;
-    const FOOTER_HEIGHT: i32 = 28;
-    const ROW_HEIGHT: i32 = 31;
     const PAD: i32 = 14;
-    const WINDOW_WIDTH: i32 = 720;
-    const WINDOW_HEIGHT: i32 = 430;
 
     const MSG_MOVE_UP: u32 = WM_APP + 1;
     const MSG_MOVE_DOWN: u32 = WM_APP + 2;
@@ -172,15 +177,41 @@ mod platform {
     const MSG_ACCEPT: u32 = WM_APP + 5;
     const MSG_CANCEL: u32 = WM_APP + 6;
 
-    const BG: COLORREF = rgb(30, 30, 34);
-    const INPUT_BG: COLORREF = rgb(42, 42, 48);
-    const TEXT: COLORREF = rgb(238, 238, 242);
-    const MUTED: COLORREF = rgb(150, 152, 162);
-    const SELECTED_BG: COLORREF = rgb(53, 61, 79);
-    const ACCENT: COLORREF = rgb(104, 151, 255);
+    fn color(rgb: Rgb) -> COLORREF {
+        rgb.red as COLORREF | ((rgb.green as COLORREF) << 8) | ((rgb.blue as COLORREF) << 16)
+    }
 
-    const fn rgb(red: u8, green: u8, blue: u8) -> COLORREF {
-        red as COLORREF | ((green as COLORREF) << 8) | ((blue as COLORREF) << 16)
+    #[derive(Clone, Copy)]
+    struct Layout {
+        edit_height: i32,
+        search_height: i32,
+        status_height: i32,
+        footer_height: i32,
+        row_height: i32,
+        client_height: i32,
+    }
+
+    impl Layout {
+        fn new(config: &Config) -> Self {
+            let font_size = config.font_size as i32;
+            let edit_height = (font_size + 13).max(28);
+            let search_height = edit_height + 24;
+            let status_height = (font_size + 7).max(22);
+            let footer_height = (font_size + 9).max(26);
+            let row_height = (font_size + 12).max(28);
+            let client_height = search_height
+                + status_height
+                + footer_height
+                + row_height * config.candidate_count as i32;
+            Self {
+                edit_height,
+                search_height,
+                status_height,
+                footer_height,
+                row_height,
+                client_height,
+            }
+        }
     }
 
     struct App {
@@ -190,15 +221,19 @@ mod platform {
         selected: usize,
         first_visible: usize,
         chosen: Option<String>,
+        config: Config,
+        layout: Layout,
         edit: HWND,
         font: HFONT,
         input_brush: HBRUSH,
         background_brush: HBRUSH,
+        selected_brush: HBRUSH,
     }
 
     impl App {
-        fn new(candidates: Vec<Candidate>) -> Self {
+        fn new(candidates: Vec<Candidate>, config: Config) -> Self {
             let matches = fuzzy_matches(&candidates, "");
+            let layout = Layout::new(&config);
             Self {
                 candidates,
                 matches,
@@ -206,10 +241,13 @@ mod platform {
                 selected: 0,
                 first_visible: 0,
                 chosen: None,
+                config,
+                layout,
                 edit: null_mut(),
                 font: null_mut(),
                 input_brush: null_mut(),
                 background_brush: null_mut(),
+                selected_brush: null_mut(),
             }
         }
 
@@ -219,15 +257,12 @@ mod platform {
             self.first_visible = 0;
         }
 
-        fn visible_rows(&self, hwnd: HWND) -> usize {
-            let mut rect: RECT = unsafe { zeroed() };
-            unsafe { GetClientRect(hwnd, &mut rect) };
-            ((rect.bottom - SEARCH_HEIGHT - STATUS_HEIGHT - FOOTER_HEIGHT) / ROW_HEIGHT).max(1)
-                as usize
+        fn visible_rows(&self) -> usize {
+            self.config.candidate_count
         }
 
-        fn keep_selection_visible(&mut self, hwnd: HWND) {
-            let rows = self.visible_rows(hwnd);
+        fn keep_selection_visible(&mut self) {
+            let rows = self.visible_rows();
             if self.selected < self.first_visible {
                 self.first_visible = self.selected;
             } else if self.selected >= self.first_visible + rows {
@@ -243,7 +278,7 @@ mod platform {
                 .selected
                 .saturating_add_signed(amount)
                 .min(self.matches.len() - 1);
-            self.keep_selection_visible(hwnd);
+            self.keep_selection_visible();
             unsafe { InvalidateRect(hwnd, null(), 0) };
         }
 
@@ -267,11 +302,14 @@ mod platform {
                 if !self.background_brush.is_null() {
                     DeleteObject(self.background_brush as HGDIOBJ);
                 }
+                if !self.selected_brush.is_null() {
+                    DeleteObject(self.selected_brush as HGDIOBJ);
+                }
             }
         }
     }
 
-    pub(super) fn run(candidates: Vec<Candidate>) -> io::Result<Option<String>> {
+    pub(super) fn run(candidates: Vec<Candidate>, config: Config) -> io::Result<Option<String>> {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = GetModuleHandleW(null());
@@ -292,19 +330,32 @@ mod platform {
                 return Err(io::Error::last_os_error());
             }
 
-            let mut app = Box::new(App::new(candidates));
-            let x = (GetSystemMetrics(SM_CXSCREEN) - WINDOW_WIDTH) / 2;
-            let y = (GetSystemMetrics(SM_CYSCREEN) - WINDOW_HEIGHT) / 3;
+            let mut app = Box::new(App::new(candidates, config));
+            let style = WS_POPUP | WS_BORDER | WS_CLIPCHILDREN;
+            let extended_style = WS_EX_TOPMOST;
+            let mut window_rect = RECT {
+                left: 0,
+                top: 0,
+                right: app.config.window_width as i32,
+                bottom: app.layout.client_height,
+            };
+            if AdjustWindowRectEx(&mut window_rect, style, 0, extended_style) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let window_width = window_rect.right - window_rect.left;
+            let window_height = window_rect.bottom - window_rect.top;
+            let x = (GetSystemMetrics(SM_CXSCREEN) - window_width) / 2;
+            let y = (GetSystemMetrics(SM_CYSCREEN) - window_height) / 3;
             let title = wide("fwmenu");
             let hwnd = CreateWindowExW(
-                WS_EX_TOPMOST,
+                extended_style,
                 class_name.as_ptr(),
                 title.as_ptr(),
-                WS_POPUP | WS_BORDER | WS_CLIPCHILDREN,
+                style,
                 x,
                 y,
-                WINDOW_WIDTH,
-                WINDOW_HEIGHT,
+                window_width,
+                window_height,
                 null_mut(),
                 null_mut(),
                 instance,
@@ -355,7 +406,7 @@ mod platform {
         match message {
             WM_CREATE => unsafe {
                 app.font = CreateFontW(
-                    -19,
+                    -(app.config.font_size as i32),
                     0,
                     0,
                     0,
@@ -368,10 +419,11 @@ mod platform {
                     CLIP_DEFAULT_PRECIS.into(),
                     5,
                     (DEFAULT_PITCH | FF_DONTCARE).into(),
-                    wide("Segoe UI").as_ptr(),
+                    wide(&app.config.font).as_ptr(),
                 );
-                app.input_brush = CreateSolidBrush(INPUT_BG);
-                app.background_brush = CreateSolidBrush(BG);
+                app.input_brush = CreateSolidBrush(color(app.config.prompt.background));
+                app.background_brush = CreateSolidBrush(color(app.config.non_selected.background));
+                app.selected_brush = CreateSolidBrush(color(app.config.selected.background));
 
                 let edit_class = wide("EDIT");
                 app.edit = CreateWindowExW(
@@ -381,8 +433,8 @@ mod platform {
                     WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                     PAD,
                     12,
-                    WINDOW_WIDTH - PAD * 2,
-                    32,
+                    app.config.window_width as i32 - PAD * 2,
+                    app.layout.edit_height,
                     hwnd,
                     EDIT_ID as *mut c_void,
                     GetModuleHandleW(null()),
@@ -399,8 +451,15 @@ mod platform {
             },
             WM_SIZE => unsafe {
                 let width = loword(lparam as usize) as i32;
-                MoveWindow(app.edit, PAD, 12, (width - PAD * 2).max(20), 32, 1);
-                app.keep_selection_visible(hwnd);
+                MoveWindow(
+                    app.edit,
+                    PAD,
+                    12,
+                    (width - PAD * 2).max(20),
+                    app.layout.edit_height,
+                    1,
+                );
+                app.keep_selection_visible();
                 InvalidateRect(hwnd, null(), 0);
                 0
             },
@@ -424,11 +483,11 @@ mod platform {
                 0
             }
             MSG_PAGE_UP => {
-                app.move_selection(hwnd, -(app.visible_rows(hwnd) as isize));
+                app.move_selection(hwnd, -(app.visible_rows() as isize));
                 0
             }
             MSG_PAGE_DOWN => {
-                app.move_selection(hwnd, app.visible_rows(hwnd) as isize);
+                app.move_selection(hwnd, app.visible_rows() as isize);
                 0
             }
             MSG_ACCEPT => {
@@ -446,11 +505,11 @@ mod platform {
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let y = hiword(lparam as usize) as i16 as i32;
-                let list_top = SEARCH_HEIGHT + STATUS_HEIGHT;
+                let list_top = app.layout.search_height + app.layout.status_height;
                 let mut client: RECT = unsafe { zeroed() };
                 unsafe { GetClientRect(hwnd, &mut client) };
-                if y >= list_top && y < client.bottom - FOOTER_HEIGHT {
-                    let row = ((y - list_top) / ROW_HEIGHT) as usize + app.first_visible;
+                if y >= list_top && y < client.bottom - app.layout.footer_height {
+                    let row = ((y - list_top) / app.layout.row_height) as usize + app.first_visible;
                     if row < app.matches.len() {
                         app.selected = row;
                         unsafe { InvalidateRect(hwnd, null(), 0) };
@@ -463,8 +522,8 @@ mod platform {
             }
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => unsafe {
                 let dc = wparam as HDC;
-                SetTextColor(dc, TEXT);
-                SetBkColor(dc, INPUT_BG);
+                SetTextColor(dc, color(app.config.prompt.foreground));
+                SetBkColor(dc, color(app.config.prompt.background));
                 app.input_brush as LRESULT
             },
             WM_ERASEBKGND => 1,
@@ -541,12 +600,20 @@ mod platform {
         } else {
             format!("{} matches", app.matches.len())
         };
-        draw_plain(dc, &status, PAD, SEARCH_HEIGHT + 2, MUTED);
+        let normal_foreground = color(app.config.non_selected.foreground);
+        let selected_foreground = color(app.config.selected.foreground);
+        draw_plain(
+            dc,
+            &status,
+            PAD,
+            app.layout.search_height + 2,
+            normal_foreground,
+        );
 
-        let list_top = SEARCH_HEIGHT + STATUS_HEIGHT;
-        let rows = app.visible_rows(hwnd);
+        let list_top = app.layout.search_height + app.layout.status_height;
+        let rows = app.visible_rows();
         if app.matches.is_empty() {
-            draw_plain(dc, "No matches", PAD, list_top + 8, MUTED);
+            draw_plain(dc, "No matches", PAD, list_top + 8, normal_foreground);
         } else {
             for (visual_row, found) in app
                 .matches
@@ -556,35 +623,41 @@ mod platform {
                 .enumerate()
             {
                 let result_index = app.first_visible + visual_row;
-                let top = list_top + visual_row as i32 * ROW_HEIGHT;
+                let top = list_top + visual_row as i32 * app.layout.row_height;
                 let selected = result_index == app.selected;
                 if selected {
-                    let brush = unsafe { CreateSolidBrush(SELECTED_BG) };
                     let row_rect = RECT {
                         left: 7,
                         top,
                         right: width - 7,
-                        bottom: top + ROW_HEIGHT,
+                        bottom: top + app.layout.row_height,
                     };
-                    unsafe {
-                        FillRect(dc, &row_rect, brush);
-                        DeleteObject(brush as HGDIOBJ);
-                    }
-                    let accent = unsafe { CreateSolidBrush(ACCENT) };
+                    unsafe { FillRect(dc, &row_rect, app.selected_brush) };
                     let accent_rect = RECT {
                         left: 7,
                         top,
                         right: 10,
-                        bottom: top + ROW_HEIGHT,
+                        bottom: top + app.layout.row_height,
                     };
-                    unsafe {
-                        FillRect(dc, &accent_rect, accent);
-                        DeleteObject(accent as HGDIOBJ);
-                    }
+                    unsafe { FillRect(dc, &accent_rect, app.input_brush) };
                 }
                 let item = &app.candidates[found.candidate].text;
                 unsafe {
-                    draw_highlighted(dc, item, &found.indices, PAD, top + 5, width - PAD * 2)
+                    draw_highlighted(
+                        dc,
+                        item,
+                        &found.indices,
+                        PAD,
+                        top + (app.layout.row_height - app.config.font_size as i32) / 2,
+                        width - PAD * 2,
+                        app.layout.row_height,
+                        if selected {
+                            selected_foreground
+                        } else {
+                            normal_foreground
+                        },
+                        selected_foreground,
+                    )
                 };
             }
         }
@@ -592,12 +665,12 @@ mod platform {
         let hint = "Enter select   Esc cancel   ↑↓ / Tab navigate";
         let mut hint_rect = RECT {
             left: PAD,
-            top: height - FOOTER_HEIGHT,
+            top: height - app.layout.footer_height,
             right: width - PAD,
             bottom: height,
         };
         unsafe {
-            SetTextColor(dc, MUTED);
+            SetTextColor(dc, normal_foreground);
             DrawTextW(
                 dc,
                 wide(hint).as_ptr(),
@@ -614,9 +687,20 @@ mod platform {
         }
     }
 
-    unsafe fn draw_highlighted(dc: HDC, text: &str, indices: &[usize], x: i32, y: i32, width: i32) {
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_highlighted(
+        dc: HDC,
+        text: &str,
+        indices: &[usize],
+        x: i32,
+        y: i32,
+        width: i32,
+        row_height: i32,
+        base_color: COLORREF,
+        matched_color: COLORREF,
+    ) {
         let saved = unsafe { SaveDC(dc) };
-        unsafe { IntersectClipRect(dc, x, y, x + width, y + ROW_HEIGHT) };
+        unsafe { IntersectClipRect(dc, x, y, x + width, y + row_height) };
         let mut cursor = x;
         let mut run = String::new();
         let mut run_is_match = false;
@@ -624,22 +708,32 @@ mod platform {
         for (char_index, character) in text.chars().enumerate() {
             let is_match = indices.binary_search(&char_index).is_ok();
             if !run.is_empty() && is_match != run_is_match {
-                cursor += unsafe { draw_run(dc, &run, cursor, y, run_is_match) };
+                cursor += unsafe {
+                    draw_run(dc, &run, cursor, y, run_is_match, base_color, matched_color)
+                };
                 run.clear();
             }
             run_is_match = is_match;
             run.push(character);
         }
         if !run.is_empty() {
-            unsafe { draw_run(dc, &run, cursor, y, run_is_match) };
+            unsafe { draw_run(dc, &run, cursor, y, run_is_match, base_color, matched_color) };
         }
         unsafe { RestoreDC(dc, saved) };
     }
 
-    unsafe fn draw_run(dc: HDC, text: &str, x: i32, y: i32, matched: bool) -> i32 {
+    unsafe fn draw_run(
+        dc: HDC,
+        text: &str,
+        x: i32,
+        y: i32,
+        matched: bool,
+        base_color: COLORREF,
+        matched_color: COLORREF,
+    ) -> i32 {
         let encoded: Vec<u16> = text.encode_utf16().collect();
         unsafe {
-            SetTextColor(dc, if matched { ACCENT } else { TEXT });
+            SetTextColor(dc, if matched { matched_color } else { base_color });
             TextOutW(dc, x, y, encoded.as_ptr(), encoded.len() as i32);
         }
         let mut size: SIZE = unsafe { zeroed() };
