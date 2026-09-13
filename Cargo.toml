@@ -1,0 +1,25 @@
+[package]
+name = "fwmenu"
+version = "0.1.0"
+edition = "2024"
+description = "A tiny dmenu-like fuzzy launcher using the native Windows API"
+license = "MIT"
+
+[dependencies]
+skim = { version = "5.7.0", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
