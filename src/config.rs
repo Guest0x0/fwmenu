@@ -151,7 +151,7 @@ struct RawNonSelectedColors {
 
 impl Config {
     #[cfg(windows)]
-    pub fn load_from_command_line() -> Result<(Self, String), String> {
+    pub fn load_from_command_line() -> Result<(Self, String, char), String> {
         let arguments = parse_arguments(env::args_os().skip(1))?;
         let explicit_path = arguments.config_path;
         let path = explicit_path.clone().or_else(default_config_path);
@@ -170,7 +170,7 @@ impl Config {
             },
             None => Ok(Self::default()),
         }?;
-        Ok((config, arguments.prompt))
+        Ok((config, arguments.prompt, arguments.input_separator))
     }
 
     fn from_json(json: &str) -> Result<Self, String> {
@@ -287,12 +287,14 @@ fn merge_colors_with_global(
 struct Arguments {
     config_path: Option<PathBuf>,
     prompt: String,
+    input_separator: char,
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
     let mut args = args.into_iter();
     let mut config_path = None;
     let mut prompt = None;
+    let mut input_separator = None;
     while let Some(argument) = args.next() {
         if argument == "--config" || argument == "-c" {
             if config_path.is_some() {
@@ -332,6 +334,22 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
                 return Err("--prompt may only be specified once".to_owned());
             }
             prompt = Some(value.to_owned());
+        } else if argument == "--input-separator" || argument == "--separator" || argument == "-s" {
+            if input_separator.is_some() {
+                return Err("--input-separator may only be specified once".to_owned());
+            }
+            let value = args
+                .next()
+                .ok_or_else(|| "--input-separator requires a character".to_owned())?;
+            input_separator = Some(parse_separator(&value)?);
+        } else if let Some(value) = argument.to_str().and_then(|arg| {
+            arg.strip_prefix("--input-separator=")
+                .or_else(|| arg.strip_prefix("--separator="))
+        }) {
+            if input_separator.is_some() {
+                return Err("--input-separator may only be specified once".to_owned());
+            }
+            input_separator = Some(parse_separator(std::ffi::OsStr::new(value))?);
         } else {
             return Err(format!("unknown argument: {}", argument.to_string_lossy()));
         }
@@ -339,7 +357,22 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
     Ok(Arguments {
         config_path,
         prompt: prompt.unwrap_or_default(),
+        input_separator: input_separator.unwrap_or('\n'),
     })
+}
+
+fn parse_separator(value: &std::ffi::OsStr) -> Result<char, String> {
+    let value = value
+        .to_str()
+        .ok_or_else(|| "--input-separator must be valid Unicode".to_owned())?;
+    let mut characters = value.chars();
+    let separator = characters
+        .next()
+        .ok_or_else(|| "--input-separator requires a character".to_owned())?;
+    if characters.next().is_some() {
+        return Err("--input-separator must be exactly one character".to_owned());
+    }
+    Ok(separator)
 }
 
 #[cfg(windows)]
@@ -470,6 +503,7 @@ mod tests {
             Arguments {
                 config_path: Some(PathBuf::from("menu.json")),
                 prompt: "Run".to_owned(),
+                input_separator: '\n',
             }
         );
         assert_eq!(
@@ -481,10 +515,28 @@ mod tests {
             Arguments {
                 config_path: Some(PathBuf::from("other.json")),
                 prompt: "Choose".to_owned(),
+                input_separator: '\n',
             }
         );
         assert_eq!(parse_arguments([]).unwrap().prompt, "");
+        assert_eq!(
+            parse_arguments([OsString::from("--input-separator"), OsString::from("|"),])
+                .unwrap()
+                .input_separator,
+            '|'
+        );
+        assert_eq!(
+            parse_arguments([OsString::from("--separator=🦀")])
+                .unwrap()
+                .input_separator,
+            '🦀'
+        );
         assert!(parse_arguments([OsString::from("--prompt")]).is_err());
+        assert!(parse_arguments([OsString::from("-s")]).is_err());
+        assert!(parse_arguments([OsString::from("--separator=")]).is_err());
+        assert!(
+            parse_arguments([OsString::from("--input-separator"), OsString::from("ab"),]).is_err()
+        );
         assert!(
             parse_arguments([
                 OsString::from("-p"),

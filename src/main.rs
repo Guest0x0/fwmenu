@@ -22,12 +22,17 @@ struct Match {
     indices: Vec<usize>,
 }
 
-fn parse_candidates(input: &str) -> Vec<Candidate> {
+fn parse_candidates(input: &str, separator: char) -> Vec<Candidate> {
     input
-        .split_terminator('\n')
+        .split_terminator(separator)
         .enumerate()
         .map(|(input_order, line)| Candidate {
-            text: line.strip_suffix('\r').unwrap_or(line).to_owned(),
+            text: if separator == '\n' {
+                line.strip_suffix('\r').unwrap_or(line)
+            } else {
+                line
+            }
+            .to_owned(),
             input_order,
         })
         .collect()
@@ -81,7 +86,7 @@ fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match> {
     matches
 }
 
-fn read_stdin() -> io::Result<Vec<Candidate>> {
+fn read_stdin(separator: char) -> io::Result<Vec<Candidate>> {
     let mut stdin = io::stdin();
     if stdin.is_terminal() {
         return Ok(Vec::new());
@@ -94,7 +99,7 @@ fn read_stdin() -> io::Result<Vec<Candidate>> {
         }
         return Err(error);
     }
-    Ok(parse_candidates(&input))
+    Ok(parse_candidates(&input, separator))
 }
 
 #[cfg(windows)]
@@ -109,7 +114,7 @@ fn stdin_is_unavailable(_error: &io::Error) -> bool {
 
 #[cfg(windows)]
 fn main() {
-    let (config, prompt) = match config::Config::load_from_command_line() {
+    let (config, prompt, input_separator) = match config::Config::load_from_command_line() {
         Ok(options) => options,
         Err(error) => {
             eprintln!("fwmenu: {error}");
@@ -117,7 +122,7 @@ fn main() {
         }
     };
 
-    match platform::run(config, prompt) {
+    match platform::run(config, prompt, input_separator) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();
             if writeln!(stdout, "{selection}")
@@ -387,7 +392,11 @@ mod platform {
         }
     }
 
-    pub(super) fn run(config: Config, prompt: String) -> io::Result<Option<String>> {
+    pub(super) fn run(
+        config: Config,
+        prompt: String,
+        input_separator: char,
+    ) -> io::Result<Option<String>> {
         unsafe {
             let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
             let instance = GetModuleHandleW(null());
@@ -456,7 +465,10 @@ mod platform {
             let _input_thread = thread::Builder::new()
                 .name("fwmenu-stdin".to_owned())
                 .spawn(move || {
-                    if input_sender.send(super::read_stdin()).is_ok() {
+                    if input_sender
+                        .send(super::read_stdin(input_separator))
+                        .is_ok()
+                    {
                         PostMessageW(window_handle as HWND, MSG_INPUT_READY, 0, 0);
                     }
                 })?;
@@ -1025,7 +1037,7 @@ mod tests {
     #[test]
     fn parses_lf_and_crlf_without_inventing_a_final_candidate() {
         assert_eq!(
-            parse_candidates("alpha\r\nbeta\n"),
+            parse_candidates("alpha\r\nbeta\n", '\n'),
             vec![
                 Candidate {
                     text: "alpha".into(),
@@ -1040,13 +1052,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_candidates_with_a_custom_separator() {
+        let candidates = parse_candidates("alpha|beta\nline|gamma", '|');
+        let texts: Vec<_> = candidates
+            .iter()
+            .map(|candidate| candidate.text.as_str())
+            .collect();
+        assert_eq!(texts, ["alpha", "beta\nline", "gamma"]);
+    }
+
+    #[test]
     fn empty_input_has_no_candidates() {
-        assert!(parse_candidates("").is_empty());
+        assert!(parse_candidates("", '\n').is_empty());
     }
 
     #[test]
     fn empty_query_preserves_input_order() {
-        let candidates = parse_candidates("zeta\nalpha\nbeta\n");
+        let candidates = parse_candidates("zeta\nalpha\nbeta\n", '\n');
         let matches = fuzzy_matches(&candidates, "");
         let texts: Vec<_> = matches
             .iter()
@@ -1057,7 +1079,7 @@ mod tests {
 
     #[test]
     fn fuzzy_query_filters_and_returns_highlights() {
-        let candidates = parse_candidates("Firefox\nFile Explorer\nTerminal\n");
+        let candidates = parse_candidates("Firefox\nFile Explorer\nTerminal\n", '\n');
         let matches = fuzzy_matches(&candidates, "fx");
         assert!(!matches.is_empty());
         assert!(matches.iter().all(|item| !item.indices.is_empty()));
@@ -1070,7 +1092,7 @@ mod tests {
 
     #[test]
     fn space_separated_patterns_match_independently() {
-        let candidates = parse_candidates("alphabet\nalpha\nbeta\n");
+        let candidates = parse_candidates("alphabet\nalpha\nbeta\n", '\n');
         let matches = fuzzy_matches(&candidates, "alp   bet");
 
         assert_eq!(matches.len(), 1);
@@ -1080,7 +1102,7 @@ mod tests {
 
     #[test]
     fn every_space_separated_pattern_must_match() {
-        let candidates = parse_candidates("red green blue\nred green\ngreen blue\n");
+        let candidates = parse_candidates("red green blue\nred green\ngreen blue\n", '\n');
         let matches = fuzzy_matches(&candidates, "red blue");
 
         assert_eq!(matches.len(), 1);

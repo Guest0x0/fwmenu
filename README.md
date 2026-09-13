@@ -45,6 +45,11 @@ Cancellation produces no output and exits with status 1.
 Use `--prompt TEXT`, `-p TEXT`, or `--prompt=TEXT` to display a label on the
 left side of the input bar. A non-empty label is displayed with `: ` appended.
 
+Use `--input-separator CHAR`, `--separator CHAR`, or `-s CHAR` to split input
+with a custom separator. The value must be exactly one Unicode character; the
+default is newline. When a custom separator is used, newline characters are
+preserved as candidate content.
+
 ## Configuration
 
 By default, `fwmenu` reads `%USERPROFILE%/.config/fwmenu.config.json`. A missing
