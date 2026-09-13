@@ -66,9 +66,15 @@ pub struct Colors {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
+    pub background: Rgb,
+    pub foreground: Rgb,
+    pub border: Rgb,
+    pub border_weight: u32,
     pub prompt: Colors,
+    pub prompt_border: Rgb,
     pub selected: Colors,
     pub non_selected: Colors,
+    pub non_selected_secondary: Option<Colors>,
     pub font: String,
     pub font_size: u32,
     pub window_width: u32,
@@ -78,10 +84,15 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            background: Rgb::new(30, 30, 34),
+            foreground: Rgb::new(238, 238, 242),
+            border: Rgb::new(70, 70, 78),
+            border_weight: 1,
             prompt: Colors {
                 background: Rgb::new(42, 42, 48),
                 foreground: Rgb::new(238, 238, 242),
             },
+            prompt_border: Rgb::new(82, 82, 92),
             selected: Colors {
                 background: Rgb::new(53, 61, 79),
                 foreground: Rgb::new(104, 151, 255),
@@ -90,6 +101,7 @@ impl Default for Config {
                 background: Rgb::new(30, 30, 34),
                 foreground: Rgb::new(238, 238, 242),
             },
+            non_selected_secondary: None,
             font: "Segoe UI".to_owned(),
             font_size: 19,
             window_width: 720,
@@ -101,9 +113,13 @@ impl Default for Config {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawConfig {
-    prompt: Option<RawColors>,
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+    border: Option<Rgb>,
+    border_weight: Option<u32>,
+    prompt: Option<RawPromptColors>,
     selected: Option<RawColors>,
-    non_selected: Option<RawColors>,
+    non_selected: Option<RawNonSelectedColors>,
     font: Option<String>,
     font_size: Option<u32>,
     window_width: Option<u32>,
@@ -115,6 +131,22 @@ struct RawConfig {
 struct RawColors {
     background: Option<Rgb>,
     foreground: Option<Rgb>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawPromptColors {
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+    border: Option<Rgb>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawNonSelectedColors {
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+    secondary: Option<RawColors>,
 }
 
 impl Config {
@@ -142,9 +174,53 @@ impl Config {
     fn from_json(json: &str) -> Result<Self, String> {
         let raw: RawConfig = serde_json::from_str(json).map_err(|error| error.to_string())?;
         let mut config = Self::default();
-        merge_colors(&mut config.prompt, raw.prompt);
-        merge_colors(&mut config.selected, raw.selected);
-        merge_colors(&mut config.non_selected, raw.non_selected);
+        if let Some(background) = raw.background {
+            config.background = background;
+        }
+        if let Some(foreground) = raw.foreground {
+            config.foreground = foreground;
+        }
+        if let Some(border) = raw.border {
+            config.border = border;
+        }
+        if let Some(border_weight) = raw.border_weight {
+            config.border_weight = border_weight;
+        }
+
+        let prompt = raw.prompt.unwrap_or_default();
+        merge_colors_with_global(
+            &mut config.prompt,
+            prompt.background,
+            prompt.foreground,
+            raw.background,
+            raw.foreground,
+        );
+        if let Some(border) = prompt.border {
+            config.prompt_border = border;
+        }
+
+        let selected = raw.selected.unwrap_or_default();
+        merge_colors_with_global(
+            &mut config.selected,
+            selected.background,
+            selected.foreground,
+            raw.background,
+            raw.foreground,
+        );
+
+        let non_selected = raw.non_selected.unwrap_or_default();
+        merge_colors_with_global(
+            &mut config.non_selected,
+            non_selected.background,
+            non_selected.foreground,
+            raw.background,
+            raw.foreground,
+        );
+        if let Some(secondary) = non_selected.secondary {
+            let mut colors = config.non_selected;
+            merge_colors(&mut colors, secondary.background, secondary.foreground);
+            config.non_selected_secondary = Some(colors);
+        }
 
         if let Some(font) = raw.font {
             config.font = font;
@@ -169,6 +245,9 @@ impl Config {
         if !(6..=96).contains(&self.font_size) {
             return Err("font_size must be between 6 and 96".to_owned());
         }
+        if self.border_weight > 32 {
+            return Err("border_weight must be between 0 and 32".to_owned());
+        }
         if !(200..=16_384).contains(&self.window_width) {
             return Err("window_width must be between 200 and 16384".to_owned());
         }
@@ -179,15 +258,27 @@ impl Config {
     }
 }
 
-fn merge_colors(colors: &mut Colors, raw: Option<RawColors>) {
-    if let Some(raw) = raw {
-        if let Some(background) = raw.background {
-            colors.background = background;
-        }
-        if let Some(foreground) = raw.foreground {
-            colors.foreground = foreground;
-        }
+fn merge_colors(colors: &mut Colors, background: Option<Rgb>, foreground: Option<Rgb>) {
+    if let Some(background) = background {
+        colors.background = background;
     }
+    if let Some(foreground) = foreground {
+        colors.foreground = foreground;
+    }
+}
+
+fn merge_colors_with_global(
+    colors: &mut Colors,
+    background: Option<Rgb>,
+    foreground: Option<Rgb>,
+    global_background: Option<Rgb>,
+    global_foreground: Option<Rgb>,
+) {
+    merge_colors(
+        colors,
+        background.or(global_background),
+        foreground.or(global_foreground),
+    );
 }
 
 fn parse_config_argument(
@@ -241,7 +332,16 @@ mod tests {
     fn partial_json_overrides_defaults() {
         let config = Config::from_json(
             r##"{
-                "prompt": { "background": "#112233" },
+                "border": "#010203",
+                "border_weight": 3,
+                "prompt": {
+                    "background": "#112233",
+                    "border": "#445566"
+                },
+                "non_selected": {
+                    "background": "#202124",
+                    "secondary": { "foreground": "#778899" }
+                },
                 "font": "Consolas",
                 "font_size": 22,
                 "window_width": 900,
@@ -250,10 +350,20 @@ mod tests {
         )
         .unwrap();
 
+        assert_eq!(config.border, Rgb::new(0x01, 0x02, 0x03));
+        assert_eq!(config.border_weight, 3);
         assert_eq!(config.prompt.background, Rgb::new(0x11, 0x22, 0x33));
         assert_eq!(
             config.prompt.foreground,
             Config::default().prompt.foreground
+        );
+        assert_eq!(config.prompt_border, Rgb::new(0x44, 0x55, 0x66));
+        assert_eq!(
+            config.non_selected_secondary,
+            Some(Colors {
+                background: Rgb::new(0x20, 0x21, 0x24),
+                foreground: Rgb::new(0x77, 0x88, 0x99),
+            })
         );
         assert_eq!(config.font, "Consolas");
         assert_eq!(config.font_size, 22);
@@ -262,8 +372,58 @@ mod tests {
     }
 
     #[test]
+    fn omitted_secondary_style_falls_back_to_primary() {
+        let config = Config::from_json(
+            r##"{
+                "non_selected": {
+                    "background": "#112233",
+                    "foreground": "#445566"
+                }
+            }"##,
+        )
+        .unwrap();
+
+        assert_eq!(config.non_selected_secondary, None);
+        assert_eq!(config.non_selected.background, Rgb::new(0x11, 0x22, 0x33));
+        assert_eq!(config.non_selected.foreground, Rgb::new(0x44, 0x55, 0x66));
+    }
+
+    #[test]
+    fn style_components_fall_back_to_global_colors() {
+        let config = Config::from_json(
+            r##"{
+                "background": "#101112",
+                "foreground": "#F0F1F2",
+                "prompt": { "border": "#333333" },
+                "selected": { "foreground": "#ABCDEF" },
+                "non_selected": {
+                    "secondary": { "background": "#202122" }
+                }
+            }"##,
+        )
+        .unwrap();
+
+        let global = Colors {
+            background: Rgb::new(0x10, 0x11, 0x12),
+            foreground: Rgb::new(0xf0, 0xf1, 0xf2),
+        };
+        assert_eq!(config.prompt, global);
+        assert_eq!(config.selected.background, global.background);
+        assert_eq!(config.selected.foreground, Rgb::new(0xab, 0xcd, 0xef));
+        assert_eq!(config.non_selected, global);
+        assert_eq!(
+            config.non_selected_secondary,
+            Some(Colors {
+                background: Rgb::new(0x20, 0x21, 0x22),
+                foreground: global.foreground,
+            })
+        );
+    }
+
+    #[test]
     fn invalid_values_are_rejected() {
         assert!(Config::from_json(r#"{ "font_size": 0 }"#).is_err());
+        assert!(Config::from_json(r#"{ "border_weight": 33 }"#).is_err());
         assert!(Config::from_json(r#"{ "window_width": 100 }"#).is_err());
         assert!(Config::from_json(r#"{ "candidate_count": 0 }"#).is_err());
         assert!(Config::from_json(r#"{ "prompt": { "foreground": "red" } }"#).is_err());

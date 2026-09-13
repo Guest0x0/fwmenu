@@ -52,9 +52,14 @@ All fields are optional, so a configuration can override only what it needs:
 
 ```json
 {
+  "background": "#1E1E22",
+  "foreground": "#EEEEF2",
+  "border": "#46464E",
+  "border_weight": 1,
   "prompt": {
     "background": "#2A2A30",
-    "foreground": "#EEEEF2"
+    "foreground": "#EEEEF2",
+    "border": "#52525C"
   },
   "selected": {
     "background": "#353D4F",
@@ -62,7 +67,11 @@ All fields are optional, so a configuration can override only what it needs:
   },
   "non_selected": {
     "background": "#1E1E22",
-    "foreground": "#EEEEF2"
+    "foreground": "#EEEEF2",
+    "secondary": {
+      "background": "#242429",
+      "foreground": "#EEEEF2"
+    }
   },
   "font": "Segoe UI",
   "font_size": 19,
@@ -71,6 +80,17 @@ All fields are optional, so a configuration can override only what it needs:
 }
 ```
 
-Colors use `#RRGGBB`. Font size and window width are measured in pixels.
-`window_width` may be between 200 and 16384. The window height is derived
-automatically from `candidate_count`, which may be between 1 and 100.
+Colors use `#RRGGBB`. Top-level `background` and `foreground` color the general
+window surface and provide fallbacks for omitted components in `prompt`,
+`selected`, and `non_selected`. The top-level `border` controls the window
+border, while `prompt.border` controls the input border. `border_weight` sets
+both border widths in pixels from 0 through 32; zero disables both borders.
+
+The optional `non_selected.secondary` style applies to the 2nd, 4th, and
+subsequent even rows in the filtered list. Its omitted fields inherit from the
+resolved `non_selected` colors, and omitting `secondary` entirely disables
+alternating styles.
+
+Font size and window width are measured in pixels. `window_width` may be
+between 200 and 16384. The window height is derived automatically from
+`candidate_count`, which may be between 1 and 100.

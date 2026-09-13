@@ -178,7 +178,7 @@ mod platform {
         ShowWindow, TranslateMessage, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT,
         WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
         WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WNDCLASSW,
-        WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
+        WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
     };
 
     use super::{Candidate, Match, fuzzy_matches};
@@ -202,6 +202,7 @@ mod platform {
 
     #[derive(Clone, Copy)]
     struct Layout {
+        border_weight: i32,
         edit_height: i32,
         search_height: i32,
         status_height: i32,
@@ -213,16 +214,19 @@ mod platform {
     impl Layout {
         fn new(config: &Config) -> Self {
             let font_size = config.font_size as i32;
-            let edit_height = (font_size + 13).max(28);
+            let border_weight = config.border_weight as i32;
+            let edit_height = (font_size + 11).max(26) + border_weight * 2;
             let search_height = edit_height + 24;
             let status_height = (font_size + 7).max(22);
             let footer_height = (font_size + 9).max(26);
             let row_height = (font_size + 12).max(28);
-            let client_height = search_height
+            let client_height = border_weight * 2
+                + search_height
                 + status_height
                 + footer_height
                 + row_height * config.candidate_count as i32;
             Self {
+                border_weight,
                 edit_height,
                 search_height,
                 status_height,
@@ -248,8 +252,12 @@ mod platform {
         edit: HWND,
         font: HFONT,
         input_brush: HBRUSH,
+        input_border_brush: HBRUSH,
         background_brush: HBRUSH,
+        non_selected_brush: HBRUSH,
+        secondary_brush: HBRUSH,
         selected_brush: HBRUSH,
+        window_border_brush: HBRUSH,
     }
 
     impl App {
@@ -270,8 +278,12 @@ mod platform {
                 edit: null_mut(),
                 font: null_mut(),
                 input_brush: null_mut(),
+                input_border_brush: null_mut(),
                 background_brush: null_mut(),
+                non_selected_brush: null_mut(),
+                secondary_brush: null_mut(),
                 selected_brush: null_mut(),
+                window_border_brush: null_mut(),
             }
         }
 
@@ -323,11 +335,23 @@ mod platform {
                 if !self.input_brush.is_null() {
                     DeleteObject(self.input_brush as HGDIOBJ);
                 }
+                if !self.input_border_brush.is_null() {
+                    DeleteObject(self.input_border_brush as HGDIOBJ);
+                }
                 if !self.background_brush.is_null() {
                     DeleteObject(self.background_brush as HGDIOBJ);
                 }
+                if !self.non_selected_brush.is_null() {
+                    DeleteObject(self.non_selected_brush as HGDIOBJ);
+                }
+                if !self.secondary_brush.is_null() {
+                    DeleteObject(self.secondary_brush as HGDIOBJ);
+                }
                 if !self.selected_brush.is_null() {
                     DeleteObject(self.selected_brush as HGDIOBJ);
+                }
+                if !self.window_border_brush.is_null() {
+                    DeleteObject(self.window_border_brush as HGDIOBJ);
                 }
             }
         }
@@ -356,7 +380,7 @@ mod platform {
 
             let (input_sender, input_receiver) = mpsc::channel();
             let mut app = Box::new(App::new(config, input_receiver));
-            let style = WS_POPUP | WS_BORDER | WS_CLIPCHILDREN;
+            let style = WS_POPUP | WS_CLIPCHILDREN;
             let extended_style = WS_EX_TOPMOST;
             let mut window_rect = RECT {
                 left: 0,
@@ -464,19 +488,30 @@ mod platform {
                     wide(&app.config.font).as_ptr(),
                 );
                 app.input_brush = CreateSolidBrush(color(app.config.prompt.background));
-                app.background_brush = CreateSolidBrush(color(app.config.non_selected.background));
+                app.input_border_brush = CreateSolidBrush(color(app.config.prompt_border));
+                app.background_brush = CreateSolidBrush(color(app.config.background));
+                app.non_selected_brush =
+                    CreateSolidBrush(color(app.config.non_selected.background));
+                app.secondary_brush = CreateSolidBrush(color(
+                    app.config
+                        .non_selected_secondary
+                        .unwrap_or(app.config.non_selected)
+                        .background,
+                ));
                 app.selected_brush = CreateSolidBrush(color(app.config.selected.background));
+                app.window_border_brush = CreateSolidBrush(color(app.config.border));
 
                 let edit_class = wide("EDIT");
+                let border_weight = app.layout.border_weight;
                 app.edit = CreateWindowExW(
                     0,
                     edit_class.as_ptr(),
                     null(),
                     WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                    PAD,
-                    12,
-                    app.config.window_width as i32 - PAD * 2,
-                    app.layout.edit_height,
+                    PAD + border_weight * 2,
+                    12 + border_weight * 2,
+                    app.config.window_width as i32 - PAD * 2 - border_weight * 4,
+                    app.layout.edit_height - border_weight * 2,
                     hwnd,
                     EDIT_ID as *mut c_void,
                     GetModuleHandleW(null()),
@@ -493,12 +528,13 @@ mod platform {
             },
             WM_SIZE => unsafe {
                 let width = loword(lparam as usize) as i32;
+                let border_weight = app.layout.border_weight;
                 MoveWindow(
                     app.edit,
-                    PAD,
-                    12,
-                    (width - PAD * 2).max(20),
-                    app.layout.edit_height,
+                    PAD + border_weight * 2,
+                    12 + border_weight * 2,
+                    (width - PAD * 2 - border_weight * 4).max(18),
+                    app.layout.edit_height - border_weight * 2,
                     1,
                 );
                 app.keep_selection_visible();
@@ -569,10 +605,13 @@ mod platform {
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let y = hiword(lparam as usize) as i16 as i32;
-                let list_top = app.layout.search_height + app.layout.status_height;
+                let list_top =
+                    app.layout.border_weight + app.layout.search_height + app.layout.status_height;
                 let mut client: RECT = unsafe { zeroed() };
                 unsafe { GetClientRect(hwnd, &mut client) };
-                if y >= list_top && y < client.bottom - app.layout.footer_height {
+                if y >= list_top
+                    && y < client.bottom - app.layout.border_weight - app.layout.footer_height
+                {
                     let row = ((y - list_top) / app.layout.row_height) as usize + app.first_visible;
                     if row < app.matches.len() {
                         app.selected = row;
@@ -660,15 +699,32 @@ mod platform {
     }
 
     unsafe fn fill_background(dc: HDC, client: &RECT, app: &App) {
-        unsafe { FillRect(dc, client, app.background_brush) };
+        unsafe { FillRect(dc, client, app.window_border_brush) };
+
+        let border_weight = app.layout.border_weight;
+        let window = RECT {
+            left: client.left + border_weight,
+            top: client.top + border_weight,
+            right: client.right - border_weight,
+            bottom: client.bottom - border_weight,
+        };
+        unsafe { FillRect(dc, &window, app.background_brush) };
 
         let input = RECT {
-            left: PAD,
-            top: 12,
-            right: client.right - PAD,
-            bottom: 12 + app.layout.edit_height,
+            left: border_weight + PAD,
+            top: border_weight + 12,
+            right: client.right - border_weight - PAD,
+            bottom: border_weight + 12 + app.layout.edit_height,
         };
-        unsafe { FillRect(dc, &input, app.input_brush) };
+        unsafe { FillRect(dc, &input, app.input_border_brush) };
+
+        let input_background = RECT {
+            left: input.left + border_weight,
+            top: input.top + border_weight,
+            right: input.right - border_weight,
+            bottom: input.bottom - border_weight,
+        };
+        unsafe { FillRect(dc, &input_background, app.input_brush) };
     }
 
     unsafe fn paint(hwnd: HWND, app: &App) {
@@ -695,20 +751,28 @@ mod platform {
         } else {
             format!("{} matches", app.matches.len())
         };
-        let normal_foreground = color(app.config.non_selected.foreground);
+        let normal_foreground = color(app.config.foreground);
         let selected_foreground = color(app.config.selected.foreground);
+        let border_weight = app.layout.border_weight;
+        let content_left = border_weight + PAD;
         draw_plain(
             dc,
             &status,
-            PAD,
-            app.layout.search_height + 2,
+            content_left,
+            border_weight + app.layout.search_height + 2,
             normal_foreground,
         );
 
-        let list_top = app.layout.search_height + app.layout.status_height;
+        let list_top = border_weight + app.layout.search_height + app.layout.status_height;
         let rows = app.visible_rows();
         if app.matches.is_empty() && !app.input_pending {
-            draw_plain(dc, "No matches", PAD, list_top + 8, normal_foreground);
+            draw_plain(
+                dc,
+                "No matches",
+                content_left,
+                list_top + 8,
+                normal_foreground,
+            );
         } else {
             for (visual_row, found) in app
                 .matches
@@ -720,21 +784,47 @@ mod platform {
                 let result_index = app.first_visible + visual_row;
                 let top = list_top + visual_row as i32 * app.layout.row_height;
                 let selected = result_index == app.selected;
+                let secondary = result_index % 2 == 1;
+                let unselected_colors = if secondary {
+                    app.config
+                        .non_selected_secondary
+                        .unwrap_or(app.config.non_selected)
+                } else {
+                    app.config.non_selected
+                };
                 if selected {
                     let row_rect = RECT {
-                        left: 7,
+                        left: border_weight + 7,
                         top,
-                        right: width - 7,
+                        right: width - border_weight - 7,
                         bottom: top + app.layout.row_height,
                     };
                     unsafe { FillRect(dc, &row_rect, app.selected_brush) };
                     let accent_rect = RECT {
-                        left: 7,
+                        left: border_weight + 7,
                         top,
-                        right: 10,
+                        right: border_weight + 10,
                         bottom: top + app.layout.row_height,
                     };
                     unsafe { FillRect(dc, &accent_rect, app.input_brush) };
+                } else {
+                    let row_rect = RECT {
+                        left: border_weight + 7,
+                        top,
+                        right: width - border_weight - 7,
+                        bottom: top + app.layout.row_height,
+                    };
+                    unsafe {
+                        FillRect(
+                            dc,
+                            &row_rect,
+                            if secondary {
+                                app.secondary_brush
+                            } else {
+                                app.non_selected_brush
+                            },
+                        )
+                    };
                 }
                 let item = &app.candidates[found.candidate].text;
                 unsafe {
@@ -742,14 +832,14 @@ mod platform {
                         dc,
                         item,
                         &found.indices,
-                        PAD,
+                        content_left,
                         top + (app.layout.row_height - app.config.font_size as i32) / 2,
-                        width - PAD * 2,
+                        width - content_left * 2,
                         app.layout.row_height,
                         if selected {
                             selected_foreground
                         } else {
-                            normal_foreground
+                            color(unselected_colors.foreground)
                         },
                         selected_foreground,
                     )
@@ -759,10 +849,10 @@ mod platform {
 
         let hint = "Enter select   Esc cancel   ↑↓ / Tab navigate";
         let mut hint_rect = RECT {
-            left: PAD,
-            top: height - app.layout.footer_height,
-            right: width - PAD,
-            bottom: height,
+            left: content_left,
+            top: height - border_weight - app.layout.footer_height,
+            right: width - content_left,
+            bottom: height - border_weight,
         };
         unsafe {
             SetTextColor(dc, normal_foreground);
