@@ -178,8 +178,7 @@ mod platform {
         ShowWindow, TranslateMessage, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT,
         WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
         WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WNDCLASSW,
-        WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_EX_CLIENTEDGE, WS_EX_TOPMOST, WS_POPUP,
-        WS_TABSTOP, WS_VISIBLE,
+        WS_BORDER, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
     };
 
     use super::{Candidate, Match, fuzzy_matches};
@@ -394,6 +393,8 @@ mod platform {
             UpdateWindow(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
+            ShowWindow(app.edit, SW_SHOW);
+            UpdateWindow(app.edit);
             SetForegroundWindow(hwnd);
             SetFocus(app.edit);
 
@@ -468,10 +469,10 @@ mod platform {
 
                 let edit_class = wide("EDIT");
                 app.edit = CreateWindowExW(
-                    WS_EX_CLIENTEDGE,
+                    0,
                     edit_class.as_ptr(),
                     null(),
-                    WS_CHILD | WS_VISIBLE | WS_TABSTOP | ES_AUTOHSCROLL as u32,
+                    WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                     PAD,
                     12,
                     app.config.window_width as i32 - PAD * 2,
@@ -593,7 +594,7 @@ mod platform {
                 let dc = wparam as HDC;
                 let mut client: RECT = zeroed();
                 GetClientRect(hwnd, &mut client);
-                FillRect(dc, &client, app.background_brush);
+                fill_background(dc, &client, app);
                 1
             },
             WM_PAINT => unsafe {
@@ -641,10 +642,33 @@ mod platform {
             }
         } else if message == WM_CHAR && wparam as u16 == VK_TAB {
             return 0;
+        } else if message == WM_ERASEBKGND {
+            let parent = parent_data as HWND;
+            let app_ptr = unsafe { GetWindowLongPtrW(parent, GWLP_USERDATA) as *mut App };
+            if !app_ptr.is_null() {
+                let mut client: RECT = unsafe { zeroed() };
+                unsafe {
+                    GetClientRect(hwnd, &mut client);
+                    FillRect(wparam as HDC, &client, (*app_ptr).input_brush);
+                }
+                return 1;
+            }
         } else if message == WM_NCDESTROY {
             unsafe { RemoveWindowSubclass(hwnd, Some(edit_proc), EDIT_ID) };
         }
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
+    }
+
+    unsafe fn fill_background(dc: HDC, client: &RECT, app: &App) {
+        unsafe { FillRect(dc, client, app.background_brush) };
+
+        let input = RECT {
+            left: PAD,
+            top: 12,
+            right: client.right - PAD,
+            bottom: 12 + app.layout.edit_height,
+        };
+        unsafe { FillRect(dc, &input, app.input_brush) };
     }
 
     unsafe fn paint(hwnd: HWND, app: &App) {
@@ -660,7 +684,7 @@ mod platform {
         let old_bitmap = unsafe { SelectObject(dc, bitmap as HGDIOBJ) };
         let old_font = unsafe { SelectObject(dc, app.font as HGDIOBJ) };
         unsafe {
-            FillRect(dc, &client, app.background_brush);
+            fill_background(dc, &client, app);
             SetBkMode(dc, TRANSPARENT as i32);
         }
 
