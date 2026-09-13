@@ -1,3 +1,5 @@
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 use std::io::{self, IsTerminal, Read};
 
 #[cfg(windows)]
@@ -86,8 +88,23 @@ fn read_stdin() -> io::Result<Vec<Candidate>> {
     }
 
     let mut input = String::new();
-    stdin.read_to_string(&mut input)?;
+    if let Err(error) = stdin.read_to_string(&mut input) {
+        if stdin_is_unavailable(&error) {
+            return Ok(Vec::new());
+        }
+        return Err(error);
+    }
     Ok(parse_candidates(&input))
+}
+
+#[cfg(windows)]
+fn stdin_is_unavailable(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32)
+}
+
+#[cfg(not(windows))]
+fn stdin_is_unavailable(_error: &io::Error) -> bool {
+    false
 }
 
 #[cfg(windows)]
@@ -374,10 +391,11 @@ mod platform {
                 return Err(io::Error::last_os_error());
             }
 
+            UpdateWindow(hwnd);
             ShowWindow(hwnd, SW_SHOW);
+            UpdateWindow(hwnd);
             SetForegroundWindow(hwnd);
             SetFocus(app.edit);
-            UpdateWindow(hwnd);
 
             let window_handle = hwnd as usize;
             let _input_thread = thread::Builder::new()
@@ -571,7 +589,13 @@ mod platform {
                 SetBkColor(dc, color(app.config.prompt.background));
                 app.input_brush as LRESULT
             },
-            WM_ERASEBKGND => 1,
+            WM_ERASEBKGND => unsafe {
+                let dc = wparam as HDC;
+                let mut client: RECT = zeroed();
+                GetClientRect(hwnd, &mut client);
+                FillRect(dc, &client, app.background_brush);
+                1
+            },
             WM_PAINT => unsafe {
                 paint(hwnd, app);
                 0
