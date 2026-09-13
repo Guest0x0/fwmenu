@@ -187,7 +187,8 @@ mod platform {
     const CLASS_NAME: &str = "fwmenu.window";
     const EDIT_ID: usize = 100;
     const PAD: i32 = 14;
-    const INPUT_INNER_PADDING: i32 = 10;
+    const INPUT_HORIZONTAL_PADDING: i32 = 10;
+    const INPUT_BOTTOM_PADDING: i32 = 10;
 
     const MSG_MOVE_UP: u32 = WM_APP + 1;
     const MSG_MOVE_DOWN: u32 = WM_APP + 2;
@@ -218,7 +219,7 @@ mod platform {
             let border_weight = config.border_weight as i32;
             let original_edit_height = (font_size + 11).max(26) + border_weight * 2;
             let input_vertical_padding = original_edit_height / 3;
-            let edit_height = original_edit_height + INPUT_INNER_PADDING * 2;
+            let edit_height = original_edit_height + INPUT_BOTTOM_PADDING;
             let search_height = edit_height + input_vertical_padding * 2;
             let candidate_bottom_padding = font_size / 3;
             let row_height = (font_size + 12).max(28) + candidate_bottom_padding;
@@ -503,7 +504,7 @@ mod platform {
                     (app.config.window_width as i32
                         - PAD * 2
                         - app.layout.border_weight * 4
-                        - INPUT_INNER_PADDING * 2
+                        - INPUT_HORIZONTAL_PADDING * 2
                         - 40)
                         .max(0),
                 );
@@ -529,14 +530,14 @@ mod platform {
                     edit_class.as_ptr(),
                     null(),
                     WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                    PAD + border_weight * 2 + INPUT_INNER_PADDING + app.prompt_width,
-                    input_vertical_padding + border_weight * 2 + INPUT_INNER_PADDING,
+                    PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING + app.prompt_width,
+                    input_vertical_padding + border_weight * 2,
                     app.config.window_width as i32
                         - PAD * 2
                         - border_weight * 4
-                        - INPUT_INNER_PADDING * 2
+                        - INPUT_HORIZONTAL_PADDING * 2
                         - app.prompt_width,
-                    app.layout.edit_height - border_weight * 2 - INPUT_INNER_PADDING * 2,
+                    app.layout.edit_height - border_weight * 2 - INPUT_BOTTOM_PADDING,
                     hwnd,
                     EDIT_ID as *mut c_void,
                     GetModuleHandleW(null()),
@@ -557,15 +558,15 @@ mod platform {
                 let input_vertical_padding = app.layout.input_vertical_padding;
                 MoveWindow(
                     app.edit,
-                    PAD + border_weight * 2 + INPUT_INNER_PADDING + app.prompt_width,
-                    input_vertical_padding + border_weight * 2 + INPUT_INNER_PADDING,
+                    PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING + app.prompt_width,
+                    input_vertical_padding + border_weight * 2,
                     (width
                         - PAD * 2
                         - border_weight * 4
-                        - INPUT_INNER_PADDING * 2
+                        - INPUT_HORIZONTAL_PADDING * 2
                         - app.prompt_width)
                         .max(1),
-                    app.layout.edit_height - border_weight * 2 - INPUT_INNER_PADDING * 2,
+                    app.layout.edit_height - border_weight * 2 - INPUT_BOTTOM_PADDING,
                     1,
                 );
                 app.keep_selection_visible();
@@ -778,11 +779,10 @@ mod platform {
         let content_left = border_weight + PAD;
 
         if !app.prompt.is_empty() {
-            let prompt_left = PAD + border_weight * 2 + INPUT_INNER_PADDING;
-            let prompt_top =
-                app.layout.input_vertical_padding + border_weight * 2 + INPUT_INNER_PADDING;
+            let prompt_left = PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING;
+            let prompt_top = app.layout.input_vertical_padding + border_weight * 2;
             let edit_content_height =
-                app.layout.edit_height - border_weight * 2 - INPUT_INNER_PADDING * 2;
+                app.layout.edit_height - border_weight * 2 - INPUT_BOTTOM_PADDING;
             let saved = unsafe { SaveDC(dc) };
             unsafe {
                 IntersectClipRect(
