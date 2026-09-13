@@ -204,10 +204,12 @@ mod platform {
     struct Layout {
         border_weight: i32,
         edit_height: i32,
+        input_vertical_padding: i32,
         search_height: i32,
         status_height: i32,
         footer_height: i32,
         row_height: i32,
+        candidate_bottom_padding: i32,
         client_height: i32,
     }
 
@@ -216,10 +218,12 @@ mod platform {
             let font_size = config.font_size as i32;
             let border_weight = config.border_weight as i32;
             let edit_height = (font_size + 11).max(26) + border_weight * 2;
-            let search_height = edit_height + 24;
+            let input_vertical_padding = edit_height / 3;
+            let search_height = edit_height + input_vertical_padding * 2;
             let status_height = (font_size + 7).max(22);
             let footer_height = (font_size + 9).max(26);
-            let row_height = (font_size + 12).max(28);
+            let candidate_bottom_padding = font_size / 3;
+            let row_height = (font_size + 12).max(28) + candidate_bottom_padding;
             let client_height = border_weight * 2
                 + search_height
                 + status_height
@@ -228,10 +232,12 @@ mod platform {
             Self {
                 border_weight,
                 edit_height,
+                input_vertical_padding,
                 search_height,
                 status_height,
                 footer_height,
                 row_height,
+                candidate_bottom_padding,
                 client_height,
             }
         }
@@ -503,13 +509,14 @@ mod platform {
 
                 let edit_class = wide("EDIT");
                 let border_weight = app.layout.border_weight;
+                let input_vertical_padding = app.layout.input_vertical_padding;
                 app.edit = CreateWindowExW(
                     0,
                     edit_class.as_ptr(),
                     null(),
                     WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
                     PAD + border_weight * 2,
-                    12 + border_weight * 2,
+                    input_vertical_padding + border_weight * 2,
                     app.config.window_width as i32 - PAD * 2 - border_weight * 4,
                     app.layout.edit_height - border_weight * 2,
                     hwnd,
@@ -529,10 +536,11 @@ mod platform {
             WM_SIZE => unsafe {
                 let width = loword(lparam as usize) as i32;
                 let border_weight = app.layout.border_weight;
+                let input_vertical_padding = app.layout.input_vertical_padding;
                 MoveWindow(
                     app.edit,
                     PAD + border_weight * 2,
-                    12 + border_weight * 2,
+                    input_vertical_padding + border_weight * 2,
                     (width - PAD * 2 - border_weight * 4).max(18),
                     app.layout.edit_height - border_weight * 2,
                     1,
@@ -712,9 +720,9 @@ mod platform {
 
         let input = RECT {
             left: border_weight + PAD,
-            top: border_weight + 12,
+            top: border_weight + app.layout.input_vertical_padding,
             right: client.right - border_weight - PAD,
-            bottom: border_weight + 12 + app.layout.edit_height,
+            bottom: border_weight + app.layout.input_vertical_padding + app.layout.edit_height,
         };
         unsafe { FillRect(dc, &input, app.input_border_brush) };
 
@@ -783,6 +791,7 @@ mod platform {
             {
                 let result_index = app.first_visible + visual_row;
                 let top = list_top + visual_row as i32 * app.layout.row_height;
+                let candidate_height = app.layout.row_height - app.layout.candidate_bottom_padding;
                 let selected = result_index == app.selected;
                 let secondary = result_index % 2 == 1;
                 let unselected_colors = if secondary {
@@ -833,9 +842,9 @@ mod platform {
                         item,
                         &found.indices,
                         content_left,
-                        top + (app.layout.row_height - app.config.font_size as i32) / 2,
+                        top + (candidate_height - app.config.font_size as i32) / 2,
                         width - content_left * 2,
-                        app.layout.row_height,
+                        candidate_height,
                         if selected {
                             selected_foreground
                         } else {
