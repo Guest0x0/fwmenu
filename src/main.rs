@@ -180,10 +180,11 @@ mod platform {
         GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
         IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW,
         SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-        ShowWindow, TranslateMessage, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT,
-        WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-        WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WM_SIZE, WNDCLASSW,
-        WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
+        ShowWindow, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_COMMAND,
+        WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
+        WM_SETFONT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP,
+        WS_TABSTOP,
     };
 
     use super::{Candidate, Match, fuzzy_matches};
@@ -664,6 +665,10 @@ mod platform {
                 0
             }
             MSG_CANCEL => unsafe {
+                DestroyWindow(hwnd);
+                0
+            },
+            WM_ACTIVATE if loword(wparam) == WA_INACTIVE as u16 => unsafe {
                 DestroyWindow(hwnd);
                 0
             },

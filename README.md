@@ -40,6 +40,7 @@ Command Prompt:
 Type to filter; use Up/Down, Tab/Shift+Tab, or Page Up/Page Down to navigate;
 press Enter to choose and Escape to cancel. Clicking and double-clicking rows
 also works. Launching without piped input opens an empty menu immediately.
+Pressing Escape or switching focus to another window cancels the menu.
 Cancellation produces no output and exits with status 1.
 
 Use `--prompt TEXT`, `-p TEXT`, or `--prompt=TEXT` to display a label on the
