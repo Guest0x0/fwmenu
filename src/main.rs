@@ -164,9 +164,10 @@ mod platform {
         BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
         CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_LEFT,
         DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FF_DONTCARE,
-        FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC, HFONT, HGDIOBJ, IntersectClipRect,
-        InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC, SRCCOPY, SaveDC, SelectObject,
-        SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
+        FW_NORMAL, FillRect, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ,
+        IntersectClipRect, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC, SRCCOPY,
+        SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
+        UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Controls::{
@@ -262,6 +263,91 @@ mod platform {
         }
     }
 
+    struct CandidateSurface {
+        dc: HDC,
+        bitmap: HBITMAP,
+        previous_bitmap: HGDIOBJ,
+        previous_font: HGDIOBJ,
+        bits: *mut c_void,
+    }
+
+    impl CandidateSurface {
+        unsafe fn new(width: i32, height: i32, font: HFONT) -> io::Result<Self> {
+            let dc = unsafe { CreateCompatibleDC(null_mut()) };
+            if dc.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+
+            let bitmap_info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: width,
+                    biHeight: -height,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits: *mut c_void = null_mut();
+            let bitmap = unsafe {
+                CreateDIBSection(dc, &bitmap_info, DIB_RGB_COLORS, &mut bits, null_mut(), 0)
+            };
+            if bitmap.is_null() || bits.is_null() {
+                let error = io::Error::last_os_error();
+                unsafe {
+                    if !bitmap.is_null() {
+                        DeleteObject(bitmap as HGDIOBJ);
+                    }
+                    DeleteDC(dc);
+                }
+                return Err(error);
+            }
+
+            let previous_bitmap = unsafe { SelectObject(dc, bitmap as HGDIOBJ) };
+            if previous_bitmap.is_null() {
+                let error = io::Error::last_os_error();
+                unsafe {
+                    DeleteObject(bitmap as HGDIOBJ);
+                    DeleteDC(dc);
+                }
+                return Err(error);
+            }
+
+            let previous_font = unsafe { SelectObject(dc, font as HGDIOBJ) };
+            if previous_font.is_null() {
+                let error = io::Error::last_os_error();
+                unsafe {
+                    SelectObject(dc, previous_bitmap);
+                    DeleteObject(bitmap as HGDIOBJ);
+                    DeleteDC(dc);
+                }
+                return Err(error);
+            }
+            unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+
+            Ok(Self {
+                dc,
+                bitmap,
+                previous_bitmap,
+                previous_font,
+                bits,
+            })
+        }
+    }
+
+    impl Drop for CandidateSurface {
+        fn drop(&mut self) {
+            unsafe {
+                SelectObject(self.dc, self.previous_font);
+                SelectObject(self.dc, self.previous_bitmap);
+                DeleteObject(self.bitmap as HGDIOBJ);
+                DeleteDC(self.dc);
+            }
+        }
+    }
+
     struct App {
         candidates: Vec<Candidate>,
         matches: Vec<Match>,
@@ -279,6 +365,7 @@ mod platform {
         window: HWND,
         edit: HWND,
         candidate_window: HWND,
+        candidate_surface: Option<CandidateSurface>,
         font: HFONT,
         font_height: i32,
         theme: HTHEME,
@@ -318,6 +405,7 @@ mod platform {
                 window: null_mut(),
                 edit: null_mut(),
                 candidate_window: null_mut(),
+                candidate_surface: None,
                 font: null_mut(),
                 font_height,
                 theme: 0,
@@ -384,6 +472,7 @@ mod platform {
 
     impl Drop for App {
         fn drop(&mut self) {
+            drop(self.candidate_surface.take());
             unsafe {
                 if !self.font.is_null() {
                     DeleteObject(self.font as HGDIOBJ);
@@ -510,7 +599,7 @@ mod platform {
                 return Err(io::Error::other("OpenThemeData failed for candidate text"));
             }
 
-            render_candidates(&app)?;
+            render_candidates(&mut app)?;
 
             UpdateWindow(hwnd);
             ShowWindow(hwnd, SW_SHOW);
@@ -947,47 +1036,28 @@ mod platform {
         }
     }
 
-    unsafe fn redraw_candidates(app: &App) {
+    unsafe fn redraw_candidates(app: &mut App) {
         if !app.candidate_window.is_null() && app.theme != 0 {
             let _ = unsafe { render_candidates(app) };
         }
     }
 
-    unsafe fn render_candidates(app: &App) -> io::Result<()> {
+    unsafe fn render_candidates(app: &mut App) -> io::Result<()> {
         let width = app.config.window_width as i32;
         let height = app.layout.candidate_height;
-        let dc = unsafe { CreateCompatibleDC(null_mut()) };
-        if dc.is_null() {
-            return Err(io::Error::last_os_error());
+        if app.candidate_surface.is_none() {
+            app.candidate_surface =
+                Some(unsafe { CandidateSurface::new(width, height, app.font)? });
         }
-
-        let bitmap_info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let mut bits: *mut c_void = null_mut();
-        let bitmap =
-            unsafe { CreateDIBSection(dc, &bitmap_info, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
-        if bitmap.is_null() || bits.is_null() {
-            unsafe { DeleteDC(dc) };
-            return Err(io::Error::last_os_error());
-        }
-
-        let old_bitmap = unsafe { SelectObject(dc, bitmap as HGDIOBJ) };
-        let old_font = unsafe { SelectObject(dc, app.font as HGDIOBJ) };
-        unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+        let surface = app.candidate_surface.as_ref().unwrap();
+        let dc = surface.dc;
 
         {
             let pixels = unsafe {
-                std::slice::from_raw_parts_mut(bits.cast::<u8>(), (width * height * 4) as usize)
+                std::slice::from_raw_parts_mut(
+                    surface.bits.cast::<u8>(),
+                    (width * height * 4) as usize,
+                )
             };
             let full = RECT {
                 left: 0,
@@ -1147,13 +1217,6 @@ mod platform {
         } else {
             Some(io::Error::last_os_error())
         };
-
-        unsafe {
-            SelectObject(dc, old_font);
-            SelectObject(dc, old_bitmap);
-            DeleteObject(bitmap as HGDIOBJ);
-            DeleteDC(dc);
-        }
 
         if !text_ok {
             Err(io::Error::other("DrawThemeTextEx failed"))
