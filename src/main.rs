@@ -275,6 +275,7 @@ mod platform {
         edit: HWND,
         candidate_window: HWND,
         font: HFONT,
+        font_height: i32,
         theme: HTHEME,
         input_brush: HBRUSH,
         input_border_brush: HBRUSH,
@@ -289,6 +290,7 @@ mod platform {
             input_receiver: Receiver<io::Result<Vec<Candidate>>>,
         ) -> Self {
             let layout = Layout::new(&config);
+            let font_height = config.font_size as i32;
             let prompt = if prompt.is_empty() {
                 prompt
             } else {
@@ -312,6 +314,7 @@ mod platform {
                 edit: null_mut(),
                 candidate_window: null_mut(),
                 font: null_mut(),
+                font_height,
                 theme: 0,
                 input_brush: null_mut(),
                 input_border_brush: null_mut(),
@@ -581,6 +584,8 @@ mod platform {
                     (DEFAULT_PITCH | FF_DONTCARE).into(),
                     wide(&app.config.font).as_ptr(),
                 );
+                app.font_height =
+                    measure_font_height(app.font).unwrap_or(app.config.font_size as i32);
                 app.prompt_width = measure_text_width(app.font, &app.prompt).min(
                     (app.config.window_width as i32
                         - PAD * 2
@@ -908,7 +913,7 @@ mod platform {
                 dc,
                 &app.prompt,
                 prompt_left,
-                prompt_top + (edit_content_height - app.config.font_size as i32) / 2,
+                prompt_top + (edit_content_height - app.font_height) / 2,
                 color(app.config.prompt.foreground),
             );
             unsafe { RestoreDC(dc, saved) };
@@ -1312,6 +1317,27 @@ mod platform {
             DeleteDC(dc);
         }
         size.cx
+    }
+
+    unsafe fn measure_font_height(font: HFONT) -> Option<i32> {
+        if font.is_null() {
+            return None;
+        }
+        let dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if dc.is_null() {
+            return None;
+        }
+        let old_font = unsafe { SelectObject(dc, font as HGDIOBJ) };
+        let sample = [b'M' as u16];
+        let mut size: SIZE = unsafe { zeroed() };
+        let measured = unsafe {
+            GetTextExtentPoint32W(dc, sample.as_ptr(), sample.len() as i32, &mut size) != 0
+        };
+        unsafe {
+            SelectObject(dc, old_font);
+            DeleteDC(dc);
+        }
+        measured.then_some(size.cy)
     }
 
     fn draw_plain(dc: HDC, text: &str, x: i32, y: i32, color: COLORREF) {
