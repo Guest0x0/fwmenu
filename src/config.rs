@@ -15,6 +15,34 @@ pub struct Rgb {
     pub blue: u8,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rgba {
+    pub red: u8,
+    pub green: u8,
+    pub blue: u8,
+    pub alpha: u8,
+}
+
+impl Rgba {
+    const fn new(red: u8, green: u8, blue: u8, alpha: u8) -> Self {
+        Self {
+            red,
+            green,
+            blue,
+            alpha,
+        }
+    }
+
+    pub const fn opaque(rgb: Rgb) -> Self {
+        Self::new(rgb.red, rgb.green, rgb.blue, 255)
+    }
+
+    #[cfg(windows)]
+    pub const fn rgb(self) -> Rgb {
+        Rgb::new(self.red, self.green, self.blue)
+    }
+}
+
 impl Rgb {
     const fn new(red: u8, green: u8, blue: u8) -> Self {
         Self { red, green, blue }
@@ -58,15 +86,58 @@ impl<'de> Deserialize<'de> for Rgb {
     }
 }
 
+impl<'de> Deserialize<'de> for Rgba {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct RgbaVisitor;
+
+        impl Visitor<'_> for RgbaVisitor {
+            type Value = Rgba;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a color in #RRGGBB or #RRGGBBAA format")
+            }
+
+            fn visit_str<E>(self, value: &str) -> Result<Self::Value, E>
+            where
+                E: de::Error,
+            {
+                if !value.starts_with('#') || (value.len() != 7 && value.len() != 9) {
+                    return Err(E::custom("color must use #RRGGBB or #RRGGBBAA format"));
+                }
+                let component = |range| {
+                    u8::from_str_radix(&value[range], 16).map_err(|_| {
+                        E::custom("color must use hexadecimal #RRGGBB or #RRGGBBAA format")
+                    })
+                };
+                Ok(Rgba::new(
+                    component(1..3)?,
+                    component(3..5)?,
+                    component(5..7)?,
+                    if value.len() == 9 {
+                        component(7..9)?
+                    } else {
+                        255
+                    },
+                ))
+            }
+        }
+
+        deserializer.deserialize_str(RgbaVisitor)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colors {
-    pub background: Rgb,
+    pub background: Rgba,
     pub foreground: Rgb,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
-    pub background: Rgb,
+    pub background: Rgba,
     pub foreground: Rgb,
     pub border: Rgb,
     pub border_weight: u32,
@@ -84,21 +155,21 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            background: Rgb::new(30, 30, 34),
+            background: Rgba::opaque(Rgb::new(30, 30, 34)),
             foreground: Rgb::new(238, 238, 242),
             border: Rgb::new(70, 70, 78),
             border_weight: 1,
             prompt: Colors {
-                background: Rgb::new(42, 42, 48),
+                background: Rgba::opaque(Rgb::new(42, 42, 48)),
                 foreground: Rgb::new(238, 238, 242),
             },
             prompt_border: Rgb::new(82, 82, 92),
             selected: Colors {
-                background: Rgb::new(53, 61, 79),
+                background: Rgba::opaque(Rgb::new(53, 61, 79)),
                 foreground: Rgb::new(104, 151, 255),
             },
             non_selected: Colors {
-                background: Rgb::new(30, 30, 34),
+                background: Rgba::opaque(Rgb::new(30, 30, 34)),
                 foreground: Rgb::new(238, 238, 242),
             },
             non_selected_secondary: None,
@@ -113,7 +184,7 @@ impl Default for Config {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawConfig {
-    background: Option<Rgb>,
+    background: Option<Rgba>,
     foreground: Option<Rgb>,
     border: Option<Rgb>,
     border_weight: Option<u32>,
@@ -129,14 +200,14 @@ struct RawConfig {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawColors {
-    background: Option<Rgb>,
+    background: Option<Rgba>,
     foreground: Option<Rgb>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawPromptColors {
-    background: Option<Rgb>,
+    background: Option<Rgba>,
     foreground: Option<Rgb>,
     border: Option<Rgb>,
 }
@@ -144,7 +215,7 @@ struct RawPromptColors {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct RawNonSelectedColors {
-    background: Option<Rgb>,
+    background: Option<Rgba>,
     foreground: Option<Rgb>,
     secondary: Option<RawColors>,
 }
@@ -260,7 +331,7 @@ impl Config {
     }
 }
 
-fn merge_colors(colors: &mut Colors, background: Option<Rgb>, foreground: Option<Rgb>) {
+fn merge_colors(colors: &mut Colors, background: Option<Rgba>, foreground: Option<Rgb>) {
     if let Some(background) = background {
         colors.background = background;
     }
@@ -271,9 +342,9 @@ fn merge_colors(colors: &mut Colors, background: Option<Rgb>, foreground: Option
 
 fn merge_colors_with_global(
     colors: &mut Colors,
-    background: Option<Rgb>,
+    background: Option<Rgba>,
     foreground: Option<Rgb>,
-    global_background: Option<Rgb>,
+    global_background: Option<Rgba>,
     global_foreground: Option<Rgb>,
 ) {
     merge_colors(
@@ -413,7 +484,7 @@ mod tests {
 
         assert_eq!(config.border, Rgb::new(0x01, 0x02, 0x03));
         assert_eq!(config.border_weight, 3);
-        assert_eq!(config.prompt.background, Rgb::new(0x11, 0x22, 0x33));
+        assert_eq!(config.prompt.background, Rgba::new(0x11, 0x22, 0x33, 0xff));
         assert_eq!(
             config.prompt.foreground,
             Config::default().prompt.foreground
@@ -422,7 +493,7 @@ mod tests {
         assert_eq!(
             config.non_selected_secondary,
             Some(Colors {
-                background: Rgb::new(0x20, 0x21, 0x24),
+                background: Rgba::new(0x20, 0x21, 0x24, 0xff),
                 foreground: Rgb::new(0x77, 0x88, 0x99),
             })
         );
@@ -445,7 +516,10 @@ mod tests {
         .unwrap();
 
         assert_eq!(config.non_selected_secondary, None);
-        assert_eq!(config.non_selected.background, Rgb::new(0x11, 0x22, 0x33));
+        assert_eq!(
+            config.non_selected.background,
+            Rgba::new(0x11, 0x22, 0x33, 0xff)
+        );
         assert_eq!(config.non_selected.foreground, Rgb::new(0x44, 0x55, 0x66));
     }
 
@@ -465,7 +539,7 @@ mod tests {
         .unwrap();
 
         let global = Colors {
-            background: Rgb::new(0x10, 0x11, 0x12),
+            background: Rgba::new(0x10, 0x11, 0x12, 0xff),
             foreground: Rgb::new(0xf0, 0xf1, 0xf2),
         };
         assert_eq!(config.prompt, global);
@@ -475,7 +549,7 @@ mod tests {
         assert_eq!(
             config.non_selected_secondary,
             Some(Colors {
-                background: Rgb::new(0x20, 0x21, 0x22),
+                background: Rgba::new(0x20, 0x21, 0x22, 0xff),
                 foreground: global.foreground,
             })
         );
@@ -488,6 +562,31 @@ mod tests {
         assert!(Config::from_json(r#"{ "window_width": 100 }"#).is_err());
         assert!(Config::from_json(r#"{ "candidate_count": 0 }"#).is_err());
         assert!(Config::from_json(r#"{ "prompt": { "foreground": "red" } }"#).is_err());
+    }
+
+    #[test]
+    fn background_colors_accept_alpha_but_foregrounds_do_not() {
+        let config = Config::from_json(
+            r##"{
+                "background": "#10203040",
+                "selected": { "background": "#A0B0C080" },
+                "non_selected": {
+                    "secondary": { "background": "#01020300" }
+                }
+            }"##,
+        )
+        .unwrap();
+
+        assert_eq!(config.background, Rgba::new(0x10, 0x20, 0x30, 0x40));
+        assert_eq!(
+            config.selected.background,
+            Rgba::new(0xa0, 0xb0, 0xc0, 0x80)
+        );
+        assert_eq!(
+            config.non_selected_secondary.unwrap().background,
+            Rgba::new(0x01, 0x02, 0x03, 0x00)
+        );
+        assert!(Config::from_json(r##"{ "foreground": "#FFFFFF80" }"##).is_err());
     }
 
     #[test]

@@ -156,16 +156,23 @@ mod platform {
     use std::sync::mpsc::{self, Receiver, TryRecvError};
     use std::thread;
 
-    use windows_sys::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM};
+    use windows_sys::Win32::Foundation::{
+        COLORREF, HWND, LPARAM, LRESULT, POINT, RECT, SIZE, WPARAM,
+    };
     use windows_sys::Win32::Graphics::Gdi::{
-        BeginPaint, BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC,
-        CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DeleteDC, DeleteObject,
-        EndPaint, FF_DONTCARE, FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC, HFONT,
-        HGDIOBJ, IntersectClipRect, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC,
-        SRCCOPY, SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
-        UpdateWindow,
+        AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BLENDFUNCTION, BeginPaint,
+        BitBlt, CLIP_DEFAULT_PRECIS, CreateCompatibleBitmap, CreateCompatibleDC, CreateDIBSection,
+        CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_LEFT,
+        DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FF_DONTCARE,
+        FW_NORMAL, FillRect, GetTextExtentPoint32W, HBRUSH, HDC, HFONT, HGDIOBJ, IntersectClipRect,
+        InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC, SRCCOPY, SaveDC, SelectObject,
+        SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::Controls::{
+        CloseThemeData, DTT_COMPOSITED, DTT_TEXTCOLOR, DTTOPTS, DrawThemeTextEx, HTHEME,
+        OpenThemeData,
+    };
     use windows_sys::Win32::UI::HiDpi::{
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
@@ -177,20 +184,22 @@ mod platform {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         AdjustWindowRectEx, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
         DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect,
-        GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW,
-        IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW,
-        SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
-        ShowWindow, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_COMMAND,
-        WM_CREATE, WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+        GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
+        GetWindowTextW, IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostMessageW, PostQuitMessage,
+        RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW,
+        SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, ULW_ALPHA,
+        UpdateLayeredWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE,
+        WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
         WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
-        WM_SETFONT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_TOPMOST, WS_POPUP,
-        WS_TABSTOP,
+        WM_SETFONT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
     };
 
     use super::{Candidate, Match, fuzzy_matches};
-    use crate::config::{Config, Rgb};
+    use crate::config::{Config, Rgb, Rgba};
 
     const CLASS_NAME: &str = "fwmenu.window";
+    const CANDIDATE_CLASS_NAME: &str = "fwmenu.candidates";
     const EDIT_ID: usize = 100;
     const PAD: i32 = 14;
     const INPUT_HORIZONTAL_PADDING: i32 = 10;
@@ -215,9 +224,10 @@ mod platform {
         border_weight: i32,
         edit_height: i32,
         input_vertical_padding: i32,
-        search_height: i32,
         row_height: i32,
         candidate_bottom_padding: i32,
+        input_height: i32,
+        candidate_height: i32,
         client_height: i32,
     }
 
@@ -231,15 +241,17 @@ mod platform {
             let search_height = edit_height + input_vertical_padding * 2;
             let candidate_bottom_padding = font_size / 3;
             let row_height = (font_size + 12).max(28) + candidate_bottom_padding;
-            let client_height =
-                border_weight * 2 + search_height + row_height * config.candidate_count as i32;
+            let input_height = border_weight + search_height;
+            let candidate_height = row_height * config.candidate_count as i32 + border_weight;
+            let client_height = input_height + candidate_height;
             Self {
                 border_weight,
                 edit_height,
                 input_vertical_padding,
-                search_height,
                 row_height,
                 candidate_bottom_padding,
+                input_height,
+                candidate_height,
                 client_height,
             }
         }
@@ -259,14 +271,14 @@ mod platform {
         prompt: String,
         prompt_width: i32,
         layout: Layout,
+        window: HWND,
         edit: HWND,
+        candidate_window: HWND,
         font: HFONT,
+        theme: HTHEME,
         input_brush: HBRUSH,
         input_border_brush: HBRUSH,
         background_brush: HBRUSH,
-        non_selected_brush: HBRUSH,
-        secondary_brush: HBRUSH,
-        selected_brush: HBRUSH,
         window_border_brush: HBRUSH,
     }
 
@@ -296,14 +308,14 @@ mod platform {
                 prompt,
                 prompt_width: 0,
                 layout,
+                window: null_mut(),
                 edit: null_mut(),
+                candidate_window: null_mut(),
                 font: null_mut(),
+                theme: 0,
                 input_brush: null_mut(),
                 input_border_brush: null_mut(),
                 background_brush: null_mut(),
-                non_selected_brush: null_mut(),
-                secondary_brush: null_mut(),
-                selected_brush: null_mut(),
                 window_border_brush: null_mut(),
             }
         }
@@ -327,7 +339,7 @@ mod platform {
             }
         }
 
-        fn move_selection(&mut self, hwnd: HWND, amount: isize) {
+        fn move_selection(&mut self, _hwnd: HWND, amount: isize) {
             if self.matches.is_empty() {
                 return;
             }
@@ -336,10 +348,10 @@ mod platform {
                 .saturating_add_signed(amount)
                 .min(self.matches.len() - 1);
             self.keep_selection_visible();
-            unsafe { InvalidateRect(hwnd, null(), 0) };
+            unsafe { redraw_candidates(self) };
         }
 
-        fn cycle_selection(&mut self, hwnd: HWND, backwards: bool) {
+        fn cycle_selection(&mut self, _hwnd: HWND, backwards: bool) {
             if self.matches.is_empty() {
                 return;
             }
@@ -351,7 +363,7 @@ mod platform {
                 (self.selected + 1) % self.matches.len()
             };
             self.keep_selection_visible();
-            unsafe { InvalidateRect(hwnd, null(), 0) };
+            unsafe { redraw_candidates(self) };
         }
 
         fn accept(&mut self, hwnd: HWND) {
@@ -368,6 +380,9 @@ mod platform {
                 if !self.font.is_null() {
                     DeleteObject(self.font as HGDIOBJ);
                 }
+                if self.theme != 0 {
+                    CloseThemeData(self.theme);
+                }
                 if !self.input_brush.is_null() {
                     DeleteObject(self.input_brush as HGDIOBJ);
                 }
@@ -376,15 +391,6 @@ mod platform {
                 }
                 if !self.background_brush.is_null() {
                     DeleteObject(self.background_brush as HGDIOBJ);
-                }
-                if !self.non_selected_brush.is_null() {
-                    DeleteObject(self.non_selected_brush as HGDIOBJ);
-                }
-                if !self.secondary_brush.is_null() {
-                    DeleteObject(self.secondary_brush as HGDIOBJ);
-                }
-                if !self.selected_brush.is_null() {
-                    DeleteObject(self.selected_brush as HGDIOBJ);
                 }
                 if !self.window_border_brush.is_null() {
                     DeleteObject(self.window_border_brush as HGDIOBJ);
@@ -418,6 +424,19 @@ mod platform {
                 return Err(io::Error::last_os_error());
             }
 
+            let candidate_class_name = wide(CANDIDATE_CLASS_NAME);
+            let candidate_wc = WNDCLASSW {
+                style: CS_DBLCLKS,
+                lpfnWndProc: Some(candidate_window_proc),
+                hInstance: instance,
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                lpszClassName: candidate_class_name.as_ptr(),
+                ..zeroed()
+            };
+            if RegisterClassW(&candidate_wc) == 0 {
+                return Err(io::Error::last_os_error());
+            }
+
             let (input_sender, input_receiver) = mpsc::channel();
             let mut app = Box::new(App::new(config, prompt, input_receiver));
             let style = WS_POPUP | WS_CLIPCHILDREN;
@@ -426,7 +445,7 @@ mod platform {
                 left: 0,
                 top: 0,
                 right: app.config.window_width as i32,
-                bottom: app.layout.client_height,
+                bottom: app.layout.input_height,
             };
             if AdjustWindowRectEx(&mut window_rect, style, 0, extended_style) == 0 {
                 return Err(io::Error::last_os_error());
@@ -434,7 +453,7 @@ mod platform {
             let window_width = window_rect.right - window_rect.left;
             let window_height = window_rect.bottom - window_rect.top;
             let x = (GetSystemMetrics(SM_CXSCREEN) - window_width) / 2;
-            let y = (GetSystemMetrics(SM_CYSCREEN) - window_height) / 3;
+            let y = (GetSystemMetrics(SM_CYSCREEN) - app.layout.client_height) / 3;
             let title = wide("fwmenu");
             let hwnd = CreateWindowExW(
                 extended_style,
@@ -453,10 +472,42 @@ mod platform {
             if hwnd.is_null() {
                 return Err(io::Error::last_os_error());
             }
+            app.window = hwnd;
+
+            app.candidate_window = CreateWindowExW(
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOPMOST,
+                candidate_class_name.as_ptr(),
+                title.as_ptr(),
+                WS_POPUP,
+                x,
+                y + window_height,
+                window_width,
+                app.layout.candidate_height,
+                hwnd,
+                null_mut(),
+                instance,
+                (&mut *app as *mut App).cast::<c_void>(),
+            );
+            if app.candidate_window.is_null() {
+                DestroyWindow(hwnd);
+                return Err(io::Error::last_os_error());
+            }
+
+            app.theme = OpenThemeData(
+                app.candidate_window,
+                wide("CompositedWindow::Window").as_ptr(),
+            );
+            if app.theme == 0 {
+                DestroyWindow(hwnd);
+                return Err(io::Error::other("OpenThemeData failed for candidate text"));
+            }
+
+            render_candidates(&app)?;
 
             UpdateWindow(hwnd);
             ShowWindow(hwnd, SW_SHOW);
             UpdateWindow(hwnd);
+            ShowWindow(app.candidate_window, SW_SHOWNOACTIVATE);
             ShowWindow(app.edit, SW_SHOW);
             UpdateWindow(app.edit);
             SetForegroundWindow(hwnd);
@@ -538,18 +589,9 @@ mod platform {
                         - 40)
                         .max(0),
                 );
-                app.input_brush = CreateSolidBrush(color(app.config.prompt.background));
+                app.input_brush = CreateSolidBrush(color(app.config.prompt.background.rgb()));
                 app.input_border_brush = CreateSolidBrush(color(app.config.prompt_border));
-                app.background_brush = CreateSolidBrush(color(app.config.background));
-                app.non_selected_brush =
-                    CreateSolidBrush(color(app.config.non_selected.background));
-                app.secondary_brush = CreateSolidBrush(color(
-                    app.config
-                        .non_selected_secondary
-                        .unwrap_or(app.config.non_selected)
-                        .background,
-                ));
-                app.selected_brush = CreateSolidBrush(color(app.config.selected.background));
+                app.background_brush = CreateSolidBrush(color(app.config.background.rgb()));
                 app.window_border_brush = CreateSolidBrush(color(app.config.border));
 
                 let edit_class = wide("EDIT");
@@ -611,7 +653,7 @@ mod platform {
                 GetWindowTextW(app.edit, buffer.as_mut_ptr(), buffer.len() as i32);
                 app.query = String::from_utf16_lossy(&buffer[..length as usize]);
                 app.refresh();
-                InvalidateRect(hwnd, null(), 0);
+                redraw_candidates(app);
                 0
             },
             MSG_INPUT_READY => {
@@ -620,7 +662,7 @@ mod platform {
                         app.input_pending = false;
                         app.candidates = candidates;
                         app.refresh();
-                        unsafe { InvalidateRect(hwnd, null(), 0) };
+                        unsafe { redraw_candidates(app) };
                     }
                     Ok(Err(error)) => {
                         app.input_error = Some(error);
@@ -672,49 +714,79 @@ mod platform {
                 DestroyWindow(hwnd);
                 0
             },
-            WM_MOUSEWHEEL => {
-                let delta = hiword(wparam) as i16;
-                app.move_selection(hwnd, if delta > 0 { -3 } else { 3 });
-                0
-            }
-            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
-                let y = hiword(lparam as usize) as i16 as i32;
-                let list_top = app.layout.border_weight + app.layout.search_height;
-                let mut client: RECT = unsafe { zeroed() };
-                unsafe { GetClientRect(hwnd, &mut client) };
-                if y >= list_top && y < client.bottom - app.layout.border_weight {
-                    let row = ((y - list_top) / app.layout.row_height) as usize + app.first_visible;
-                    if row < app.matches.len() {
-                        app.selected = row;
-                        unsafe { InvalidateRect(hwnd, null(), 0) };
-                        if message == WM_LBUTTONDBLCLK {
-                            app.accept(hwnd);
-                        }
-                    }
-                }
-                0
-            }
             WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => unsafe {
                 let dc = wparam as HDC;
                 SetTextColor(dc, color(app.config.prompt.foreground));
-                SetBkColor(dc, color(app.config.prompt.background));
+                SetBkColor(dc, color(app.config.prompt.background.rgb()));
                 app.input_brush as LRESULT
             },
             WM_ERASEBKGND => unsafe {
                 let dc = wparam as HDC;
                 let mut client: RECT = zeroed();
                 GetClientRect(hwnd, &mut client);
-                fill_background(dc, &client, app);
+                fill_input_background(dc, &client, app);
                 1
             },
             WM_PAINT => unsafe {
-                paint(hwnd, app);
+                paint_input(hwnd, app);
                 0
             },
             WM_DESTROY => unsafe {
                 PostQuitMessage(0);
                 0
             },
+            _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
+        }
+    }
+
+    unsafe extern "system" fn candidate_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_NCCREATE {
+            let create =
+                lparam as *const windows_sys::Win32::UI::WindowsAndMessaging::CREATESTRUCTW;
+            unsafe { SetWindowLongPtrW(hwnd, GWLP_USERDATA, (*create).lpCreateParams as isize) };
+        }
+
+        let app_ptr = unsafe { GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut App };
+        if app_ptr.is_null() {
+            return unsafe { DefWindowProcW(hwnd, message, wparam, lparam) };
+        }
+        let app = unsafe { &mut *app_ptr };
+
+        match message {
+            WM_MOUSEWHEEL => {
+                let delta = hiword(wparam) as i16;
+                app.move_selection(app.window, if delta > 0 { -3 } else { 3 });
+                0
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                let y = hiword(lparam as usize) as i16 as i32;
+                if y >= 0 && y < app.layout.candidate_height - app.layout.border_weight {
+                    let row = (y / app.layout.row_height) as usize + app.first_visible;
+                    if row < app.matches.len() {
+                        app.selected = row;
+                        unsafe { redraw_candidates(app) };
+                        if message == WM_LBUTTONDBLCLK {
+                            app.accept(app.window);
+                        }
+                    }
+                }
+                0
+            }
+            WM_ERASEBKGND => 1,
+            WM_PAINT => {
+                // UpdateLayeredWindow owns the pixels; validate any incidental paint request.
+                let mut paint: PAINTSTRUCT = unsafe { zeroed() };
+                unsafe {
+                    BeginPaint(hwnd, &mut paint);
+                    EndPaint(hwnd, &paint);
+                }
+                0
+            }
             _ => unsafe { DefWindowProcW(hwnd, message, wparam, lparam) },
         }
     }
@@ -769,7 +841,7 @@ mod platform {
         unsafe { DefSubclassProc(hwnd, message, wparam, lparam) }
     }
 
-    unsafe fn fill_background(dc: HDC, client: &RECT, app: &App) {
+    unsafe fn fill_input_background(dc: HDC, client: &RECT, app: &App) {
         unsafe { FillRect(dc, client, app.window_border_brush) };
 
         let border_weight = app.layout.border_weight;
@@ -777,7 +849,7 @@ mod platform {
             left: client.left + border_weight,
             top: client.top + border_weight,
             right: client.right - border_weight,
-            bottom: client.bottom - border_weight,
+            bottom: client.bottom,
         };
         unsafe { FillRect(dc, &window, app.background_brush) };
 
@@ -798,7 +870,7 @@ mod platform {
         unsafe { FillRect(dc, &input_background, app.input_brush) };
     }
 
-    unsafe fn paint(hwnd: HWND, app: &App) {
+    unsafe fn paint_input(hwnd: HWND, app: &App) {
         let mut paint: PAINTSTRUCT = unsafe { zeroed() };
         let target_dc = unsafe { BeginPaint(hwnd, &mut paint) };
         let mut client: RECT = unsafe { zeroed() };
@@ -811,14 +883,11 @@ mod platform {
         let old_bitmap = unsafe { SelectObject(dc, bitmap as HGDIOBJ) };
         let old_font = unsafe { SelectObject(dc, app.font as HGDIOBJ) };
         unsafe {
-            fill_background(dc, &client, app);
+            fill_input_background(dc, &client, app);
             SetBkMode(dc, TRANSPARENT as i32);
         }
 
-        let normal_foreground = color(app.config.foreground);
-        let selected_foreground = color(app.config.selected.foreground);
         let border_weight = app.layout.border_weight;
-        let content_left = border_weight + PAD;
 
         if !app.prompt.is_empty() {
             let prompt_left = PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING;
@@ -845,26 +914,150 @@ mod platform {
             unsafe { RestoreDC(dc, saved) };
         }
 
-        let list_top = border_weight + app.layout.search_height;
-        let rows = app.visible_rows();
-        if app.matches.is_empty() && !app.input_pending {
-            draw_plain(
-                dc,
-                "No matches",
-                content_left,
-                list_top + 8,
-                normal_foreground,
+        unsafe {
+            BitBlt(target_dc, 0, 0, width, height, dc, 0, 0, SRCCOPY);
+            SelectObject(dc, old_font);
+            SelectObject(dc, old_bitmap);
+            DeleteObject(bitmap as HGDIOBJ);
+            DeleteDC(dc);
+            EndPaint(hwnd, &paint);
+        }
+    }
+
+    unsafe fn redraw_candidates(app: &App) {
+        if !app.candidate_window.is_null() && app.theme != 0 {
+            let _ = unsafe { render_candidates(app) };
+        }
+    }
+
+    unsafe fn render_candidates(app: &App) -> io::Result<()> {
+        let width = app.config.window_width as i32;
+        let height = app.layout.candidate_height;
+        let dc = unsafe { CreateCompatibleDC(null_mut()) };
+        if dc.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+
+        let bitmap_info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut bits: *mut c_void = null_mut();
+        let bitmap =
+            unsafe { CreateDIBSection(dc, &bitmap_info, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
+        if bitmap.is_null() || bits.is_null() {
+            unsafe { DeleteDC(dc) };
+            return Err(io::Error::last_os_error());
+        }
+
+        let old_bitmap = unsafe { SelectObject(dc, bitmap as HGDIOBJ) };
+        let old_font = unsafe { SelectObject(dc, app.font as HGDIOBJ) };
+        unsafe { SetBkMode(dc, TRANSPARENT as i32) };
+
+        {
+            let pixels = unsafe {
+                std::slice::from_raw_parts_mut(bits.cast::<u8>(), (width * height * 4) as usize)
+            };
+            let full = RECT {
+                left: 0,
+                top: 0,
+                right: width,
+                bottom: height,
+            };
+            fill_pixels(
+                pixels,
+                width,
+                height,
+                &full,
+                Rgba::opaque(app.config.border),
             );
+            let background = RECT {
+                left: app.layout.border_weight,
+                top: 0,
+                right: width - app.layout.border_weight,
+                bottom: height - app.layout.border_weight,
+            };
+            fill_pixels(pixels, width, height, &background, app.config.background);
+
+            for (visual_row, _found) in app
+                .matches
+                .iter()
+                .skip(app.first_visible)
+                .take(app.visible_rows())
+                .enumerate()
+            {
+                let result_index = app.first_visible + visual_row;
+                let top = visual_row as i32 * app.layout.row_height;
+                let selected = result_index == app.selected;
+                let secondary = result_index % 2 == 1;
+                let unselected_colors = if secondary {
+                    app.config
+                        .non_selected_secondary
+                        .unwrap_or(app.config.non_selected)
+                } else {
+                    app.config.non_selected
+                };
+                let row = RECT {
+                    left: app.layout.border_weight + 7,
+                    top,
+                    right: width - app.layout.border_weight - 7,
+                    bottom: top + app.layout.row_height,
+                };
+                fill_pixels(
+                    pixels,
+                    width,
+                    height,
+                    &row,
+                    if selected {
+                        app.config.selected.background
+                    } else {
+                        unselected_colors.background
+                    },
+                );
+                if selected {
+                    let accent = RECT {
+                        right: app.layout.border_weight + 10,
+                        ..row
+                    };
+                    fill_pixels(pixels, width, height, &accent, app.config.prompt.background);
+                }
+            }
+        }
+
+        let content_left = app.layout.border_weight + PAD;
+        let selected_foreground = color(app.config.selected.foreground);
+        let mut text_ok = true;
+        if app.matches.is_empty() && !app.input_pending {
+            text_ok = unsafe {
+                draw_theme_plain(
+                    app.theme,
+                    dc,
+                    "No matches",
+                    content_left,
+                    0,
+                    width - content_left * 2,
+                    app.layout.row_height,
+                    color(app.config.foreground),
+                )
+            };
         } else {
             for (visual_row, found) in app
                 .matches
                 .iter()
                 .skip(app.first_visible)
-                .take(rows)
+                .take(app.visible_rows())
                 .enumerate()
             {
                 let result_index = app.first_visible + visual_row;
-                let top = list_top + visual_row as i32 * app.layout.row_height;
+                let top = visual_row as i32 * app.layout.row_height;
                 let candidate_height = app.layout.row_height - app.layout.candidate_bottom_padding;
                 let selected = result_index == app.selected;
                 let secondary = result_index % 2 == 1;
@@ -875,48 +1068,15 @@ mod platform {
                 } else {
                     app.config.non_selected
                 };
-                if selected {
-                    let row_rect = RECT {
-                        left: border_weight + 7,
-                        top,
-                        right: width - border_weight - 7,
-                        bottom: top + app.layout.row_height,
-                    };
-                    unsafe { FillRect(dc, &row_rect, app.selected_brush) };
-                    let accent_rect = RECT {
-                        left: border_weight + 7,
-                        top,
-                        right: border_weight + 10,
-                        bottom: top + app.layout.row_height,
-                    };
-                    unsafe { FillRect(dc, &accent_rect, app.input_brush) };
-                } else {
-                    let row_rect = RECT {
-                        left: border_weight + 7,
-                        top,
-                        right: width - border_weight - 7,
-                        bottom: top + app.layout.row_height,
-                    };
-                    unsafe {
-                        FillRect(
-                            dc,
-                            &row_rect,
-                            if secondary {
-                                app.secondary_brush
-                            } else {
-                                app.non_selected_brush
-                            },
-                        )
-                    };
-                }
                 let item = &app.candidates[found.candidate].text;
-                unsafe {
-                    draw_highlighted(
+                text_ok &= unsafe {
+                    draw_theme_highlighted(
+                        app.theme,
                         dc,
                         item,
                         &found.indices,
                         content_left,
-                        top + (candidate_height - app.config.font_size as i32) / 2,
+                        top,
                         width - content_left * 2,
                         candidate_height,
                         if selected {
@@ -930,18 +1090,83 @@ mod platform {
             }
         }
 
+        let mut destination_rect: RECT = unsafe { zeroed() };
+        let positioned = unsafe { GetWindowRect(app.candidate_window, &mut destination_rect) } != 0;
+        let destination = POINT {
+            x: destination_rect.left,
+            y: destination_rect.top,
+        };
+        let source = POINT { x: 0, y: 0 };
+        let size = SIZE {
+            cx: width,
+            cy: height,
+        };
+        let blend = BLENDFUNCTION {
+            BlendOp: AC_SRC_OVER as u8,
+            BlendFlags: 0,
+            SourceConstantAlpha: 255,
+            AlphaFormat: AC_SRC_ALPHA as u8,
+        };
+        let updated = positioned
+            && unsafe {
+                UpdateLayeredWindow(
+                    app.candidate_window,
+                    null_mut(),
+                    &destination,
+                    &size,
+                    dc,
+                    &source,
+                    0,
+                    &blend,
+                    ULW_ALPHA,
+                )
+            } != 0;
+        let update_error = if updated {
+            None
+        } else {
+            Some(io::Error::last_os_error())
+        };
+
         unsafe {
-            BitBlt(target_dc, 0, 0, width, height, dc, 0, 0, SRCCOPY);
             SelectObject(dc, old_font);
             SelectObject(dc, old_bitmap);
             DeleteObject(bitmap as HGDIOBJ);
             DeleteDC(dc);
-            EndPaint(hwnd, &paint);
+        }
+
+        if !text_ok {
+            Err(io::Error::other("DrawThemeTextEx failed"))
+        } else if let Some(error) = update_error {
+            Err(error)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn fill_pixels(pixels: &mut [u8], width: i32, height: i32, rect: &RECT, rgba: Rgba) {
+        let left = rect.left.clamp(0, width);
+        let right = rect.right.clamp(left, width);
+        let top = rect.top.clamp(0, height);
+        let bottom = rect.bottom.clamp(top, height);
+        let alpha = rgba.alpha as u16;
+        let pixel = [
+            (rgba.blue as u16 * alpha / 255) as u8,
+            (rgba.green as u16 * alpha / 255) as u8,
+            (rgba.red as u16 * alpha / 255) as u8,
+            rgba.alpha,
+        ];
+        for y in top..bottom {
+            let start = ((y * width + left) * 4) as usize;
+            let end = ((y * width + right) * 4) as usize;
+            for output in pixels[start..end].chunks_exact_mut(4) {
+                output.copy_from_slice(&pixel);
+            }
         }
     }
 
     #[allow(clippy::too_many_arguments)]
-    unsafe fn draw_highlighted(
+    unsafe fn draw_theme_highlighted(
+        theme: HTHEME,
         dc: HDC,
         text: &str,
         indices: &[usize],
@@ -951,47 +1176,129 @@ mod platform {
         row_height: i32,
         base_color: COLORREF,
         matched_color: COLORREF,
-    ) {
+    ) -> bool {
         let saved = unsafe { SaveDC(dc) };
         unsafe { IntersectClipRect(dc, x, y, x + width, y + row_height) };
         let mut cursor = x;
         let mut run = String::new();
         let mut run_is_match = false;
+        let mut succeeded = true;
 
         for (char_index, character) in text.chars().enumerate() {
             let is_match = indices.binary_search(&char_index).is_ok();
             if !run.is_empty() && is_match != run_is_match {
-                cursor += unsafe {
-                    draw_run(dc, &run, cursor, y, run_is_match, base_color, matched_color)
+                let (width, ok) = unsafe {
+                    draw_theme_run(
+                        theme,
+                        dc,
+                        &run,
+                        cursor,
+                        y,
+                        x + width,
+                        row_height,
+                        run_is_match,
+                        base_color,
+                        matched_color,
+                    )
                 };
+                cursor += width;
+                succeeded &= ok;
                 run.clear();
             }
             run_is_match = is_match;
             run.push(character);
         }
         if !run.is_empty() {
-            unsafe { draw_run(dc, &run, cursor, y, run_is_match, base_color, matched_color) };
+            let (_, ok) = unsafe {
+                draw_theme_run(
+                    theme,
+                    dc,
+                    &run,
+                    cursor,
+                    y,
+                    x + width,
+                    row_height,
+                    run_is_match,
+                    base_color,
+                    matched_color,
+                )
+            };
+            succeeded &= ok;
         }
         unsafe { RestoreDC(dc, saved) };
+        succeeded
     }
 
-    unsafe fn draw_run(
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_theme_run(
+        theme: HTHEME,
         dc: HDC,
         text: &str,
         x: i32,
         y: i32,
+        right: i32,
+        row_height: i32,
         matched: bool,
         base_color: COLORREF,
         matched_color: COLORREF,
-    ) -> i32 {
+    ) -> (i32, bool) {
         let encoded: Vec<u16> = text.encode_utf16().collect();
-        unsafe {
-            SetTextColor(dc, if matched { matched_color } else { base_color });
-            TextOutW(dc, x, y, encoded.as_ptr(), encoded.len() as i32);
-        }
+        let options = DTTOPTS {
+            dwSize: std::mem::size_of::<DTTOPTS>() as u32,
+            dwFlags: DTT_COMPOSITED | DTT_TEXTCOLOR,
+            crText: if matched { matched_color } else { base_color },
+            ..Default::default()
+        };
+        let mut rect = RECT {
+            left: x,
+            top: y,
+            right,
+            bottom: y + row_height,
+        };
+        let result = unsafe {
+            DrawThemeTextEx(
+                theme,
+                dc,
+                0,
+                0,
+                encoded.as_ptr(),
+                encoded.len() as i32,
+                DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                &mut rect,
+                &options,
+            )
+        };
         let mut size: SIZE = unsafe { zeroed() };
         unsafe { GetTextExtentPoint32W(dc, encoded.as_ptr(), encoded.len() as i32, &mut size) };
-        size.cx
+        (size.cx, result >= 0)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn draw_theme_plain(
+        theme: HTHEME,
+        dc: HDC,
+        text: &str,
+        x: i32,
+        y: i32,
+        width: i32,
+        height: i32,
+        text_color: COLORREF,
+    ) -> bool {
+        let (_, succeeded) = unsafe {
+            draw_theme_run(
+                theme,
+                dc,
+                text,
+                x,
+                y,
+                x + width,
+                height,
+                false,
+                text_color,
+                text_color,
+            )
+        };
+        succeeded
     }
 
     unsafe fn measure_text_width(font: HFONT, text: &str) -> i32 {

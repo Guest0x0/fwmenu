@@ -61,7 +61,7 @@ All fields are optional, so a configuration can override only what it needs:
 
 ```json
 {
-  "background": "#1E1E22",
+  "background": "#1E1E22C0",
   "foreground": "#EEEEF2",
   "border": "#46464E",
   "border_weight": 1,
@@ -71,14 +71,14 @@ All fields are optional, so a configuration can override only what it needs:
     "border": "#52525C"
   },
   "selected": {
-    "background": "#353D4F",
+    "background": "#353D4FC0",
     "foreground": "#6897FF"
   },
   "non_selected": {
-    "background": "#1E1E22",
+    "background": "#1E1E22C0",
     "foreground": "#EEEEF2",
     "secondary": {
-      "background": "#242429",
+      "background": "#242429C0",
       "foreground": "#EEEEF2"
     }
   },
@@ -89,11 +89,15 @@ All fields are optional, so a configuration can override only what it needs:
 }
 ```
 
-Colors use `#RRGGBB`. Top-level `background` and `foreground` color the general
-window surface and provide fallbacks for omitted components in `prompt`,
-`selected`, and `non_selected`. The top-level `border` controls the window
-border, while `prompt.border` controls the input border. `border_weight` sets
-both border widths in pixels from 0 through 32; zero disables both borders.
+Foreground and border colors use `#RRGGBB`. Background colors accept either
+`#RRGGBB` or `#RRGGBBAA`; the latter supplies per-pixel alpha for the layered
+candidate window. The input area and its native edit control remain opaque, so
+alpha on `prompt.background` is ignored. Top-level `background` and
+`foreground` color the general window surface and provide fallbacks for omitted
+components in `prompt`, `selected`, and `non_selected`. The top-level `border`
+controls the window border, while `prompt.border` controls the input border.
+`border_weight` sets both border widths in pixels from 0 through 32; zero
+disables both borders.
 
 The optional `non_selected.secondary` style applies to the 2nd, 4th, and
 subsequent even rows in the filtered list. Its omitted fields inherit from the
