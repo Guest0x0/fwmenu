@@ -288,9 +288,13 @@ struct RawNonSelectedColors {
 impl Config {
     #[cfg(windows)]
     pub fn load_from_command_line() -> Result<(Self, String, char), String> {
-        let arguments = parse_arguments(env::args_os().skip(1))?;
-        let explicit_path = arguments.config_path;
-        let path = explicit_path.clone().or_else(default_config_path);
+        let Arguments {
+            config_path,
+            prompt,
+            input_separator,
+        } = parse_arguments(env::args_os().skip(1))?;
+        let path_was_explicit = config_path.is_some();
+        let path = config_path.or_else(default_config_path);
 
         let config = match path {
             Some(path) => match fs::read_to_string(&path) {
@@ -298,7 +302,7 @@ impl Config {
                     Self::from_json(&json).map_err(|error| format!("{}: {error}", path.display()))
                 }
                 Err(error)
-                    if explicit_path.is_none() && error.kind() == std::io::ErrorKind::NotFound =>
+                    if !path_was_explicit && error.kind() == std::io::ErrorKind::NotFound =>
                 {
                     Ok(Self::default())
                 }
@@ -306,7 +310,7 @@ impl Config {
             },
             None => Ok(Self::default()),
         }?;
-        Ok((config, arguments.prompt, arguments.input_separator))
+        Ok((config, prompt, input_separator))
     }
 
     fn from_json(json: &str) -> Result<Self, String> {
@@ -532,11 +536,7 @@ fn parse_separator(value: &std::ffi::OsStr) -> Result<char, String> {
 
 #[cfg(windows)]
 fn default_config_path() -> Option<PathBuf> {
-    let home = if cfg!(windows) {
-        env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))
-    } else {
-        env::var_os("HOME").or_else(|| env::var_os("USERPROFILE"))
-    }?;
+    let home = env::var_os("USERPROFILE").or_else(|| env::var_os("HOME"))?;
     Some(Path::new(&home).join(".config").join("fwmenu.config.json"))
 }
 

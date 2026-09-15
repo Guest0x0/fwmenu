@@ -1,43 +1,44 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
-use std::io::{self, IsTerminal, Read};
-
 #[cfg(windows)]
-use std::io::Write;
+use std::io::{self, IsTerminal, Read, Write};
 
+#[cfg(any(windows, test))]
 use skim::fuzzy_matcher::{FuzzyMatcher, skim::SkimMatcherV2};
 
+#[cfg(any(windows, test))]
 mod config;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
 struct Candidate {
     text: String,
-    input_order: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
 struct Match {
     candidate: usize,
     score: i64,
     indices: Vec<usize>,
 }
 
+#[cfg(any(windows, test))]
 fn parse_candidates(input: &str, separator: char) -> Vec<Candidate> {
     input
         .split_terminator(separator)
-        .enumerate()
-        .map(|(input_order, line)| Candidate {
+        .map(|line| Candidate {
             text: if separator == '\n' {
                 line.strip_suffix('\r').unwrap_or(line)
             } else {
                 line
             }
             .to_owned(),
-            input_order,
         })
         .collect()
 }
 
+#[cfg(any(windows, test))]
 fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match> {
     let patterns: Vec<_> = query.split_whitespace().collect();
     if patterns.is_empty() {
@@ -77,15 +78,14 @@ fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match> {
         .collect();
 
     matches.sort_by(|a, b| {
-        b.score.cmp(&a.score).then_with(|| {
-            candidates[a.candidate]
-                .input_order
-                .cmp(&candidates[b.candidate].input_order)
-        })
+        b.score
+            .cmp(&a.score)
+            .then_with(|| a.candidate.cmp(&b.candidate))
     });
     matches
 }
 
+#[cfg(windows)]
 fn read_stdin(separator: char) -> io::Result<Vec<Candidate>> {
     let mut stdin = io::stdin();
     if stdin.is_terminal() {
@@ -105,11 +105,6 @@ fn read_stdin(separator: char) -> io::Result<Vec<Candidate>> {
 #[cfg(windows)]
 fn stdin_is_unavailable(error: &io::Error) -> bool {
     error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32)
-}
-
-#[cfg(not(windows))]
-fn stdin_is_unavailable(_error: &io::Error) -> bool {
-    false
 }
 
 #[cfg(windows)]
@@ -141,11 +136,7 @@ fn main() {
 }
 
 #[cfg(not(windows))]
-fn main() {
-    let _ = read_stdin;
-    eprintln!("fwmenu: this program must be built for Windows");
-    std::process::exit(1);
-}
+fn main() {}
 
 #[cfg(windows)]
 mod platform {
@@ -165,9 +156,8 @@ mod platform {
         CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH, DIB_RGB_COLORS, DT_LEFT,
         DT_NOPREFIX, DT_SINGLELINE, DT_VCENTER, DeleteDC, DeleteObject, EndPaint, FF_DONTCARE,
         FW_NORMAL, FillRect, GetTextExtentPoint32W, HBITMAP, HBRUSH, HDC, HFONT, HGDIOBJ,
-        IntersectClipRect, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC, SRCCOPY,
-        SaveDC, SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW,
-        UpdateWindow,
+        IntersectClipRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, RestoreDC, SRCCOPY, SaveDC,
+        SelectObject, SetBkColor, SetBkMode, SetTextColor, TRANSPARENT, TextOutW, UpdateWindow,
     };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::Controls::{
@@ -178,41 +168,38 @@ mod platform {
         DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
     };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-        GetKeyState, SetFocus, VK_CONTROL, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN,
-        VK_SHIFT, VK_TAB, VK_UP,
+        GetKeyState, SetFocus, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB,
+        VK_UP,
     };
     use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        AdjustWindowRectEx, CS_DBLCLKS, CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW,
-        DestroyWindow, DispatchMessageW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect,
-        GetMessageW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW,
-        GetWindowTextW, IDC_ARROW, LoadCursorW, MSG, MoveWindow, PostMessageW, PostQuitMessage,
-        RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW,
-        SetForegroundWindow, SetWindowLongPtrW, ShowWindow, TranslateMessage, ULW_ALPHA,
-        UpdateLayeredWindow, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE,
-        WM_CTLCOLOREDIT, WM_CTLCOLORSTATIC, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
-        WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
-        WM_SETFONT, WM_SIZE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-        WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
+        CS_DBLCLKS, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EN_CHANGE,
+        ES_AUTOHSCROLL, GWLP_USERDATA, GetClientRect, GetMessageW, GetSystemMetrics,
+        GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IDC_ARROW,
+        LoadCursorW, MSG, PostMessageW, PostQuitMessage, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN,
+        SW_SHOW, SW_SHOWNOACTIVATE, SendMessageW, SetForegroundWindow, SetWindowLongPtrW,
+        ShowWindow, TranslateMessage, ULW_ALPHA, UpdateLayeredWindow, WA_INACTIVE, WM_ACTIVATE,
+        WM_APP, WM_CHAR, WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND,
+        WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY,
+        WM_PAINT, WM_SETFONT, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_EX_LAYERED,
+        WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_POPUP, WS_TABSTOP,
     };
 
     use super::{Candidate, Match, fuzzy_matches};
-    use crate::config::{Config, Rgb, Rgba};
+    use crate::config::{Colors, Config, Rgb, Rgba};
 
     const CLASS_NAME: &str = "fwmenu.window";
     const CANDIDATE_CLASS_NAME: &str = "fwmenu.candidates";
     const EDIT_ID: usize = 100;
     const PAD: i32 = 14;
 
-    const MSG_MOVE_UP: u32 = WM_APP + 1;
-    const MSG_MOVE_DOWN: u32 = WM_APP + 2;
-    const MSG_PAGE_UP: u32 = WM_APP + 3;
-    const MSG_PAGE_DOWN: u32 = WM_APP + 4;
-    const MSG_ACCEPT: u32 = WM_APP + 5;
-    const MSG_CANCEL: u32 = WM_APP + 6;
-    const MSG_INPUT_READY: u32 = WM_APP + 7;
-    const MSG_CYCLE_UP: u32 = WM_APP + 8;
-    const MSG_CYCLE_DOWN: u32 = WM_APP + 9;
+    const MSG_PAGE_UP: u32 = WM_APP + 1;
+    const MSG_PAGE_DOWN: u32 = WM_APP + 2;
+    const MSG_ACCEPT: u32 = WM_APP + 3;
+    const MSG_CANCEL: u32 = WM_APP + 4;
+    const MSG_INPUT_READY: u32 = WM_APP + 5;
+    const MSG_CYCLE_UP: u32 = WM_APP + 6;
+    const MSG_CYCLE_DOWN: u32 = WM_APP + 7;
 
     fn color(rgb: Rgb) -> COLORREF {
         rgb.red as COLORREF | ((rgb.green as COLORREF) << 8) | ((rgb.blue as COLORREF) << 16)
@@ -435,7 +422,7 @@ mod platform {
             }
         }
 
-        fn move_selection(&mut self, _hwnd: HWND, amount: isize) {
+        fn move_selection(&mut self, amount: isize) {
             if self.matches.is_empty() {
                 return;
             }
@@ -447,7 +434,7 @@ mod platform {
             unsafe { redraw_candidates(self) };
         }
 
-        fn cycle_selection(&mut self, _hwnd: HWND, backwards: bool) {
+        fn cycle_selection(&mut self, backwards: bool) {
             if self.matches.is_empty() {
                 return;
             }
@@ -460,6 +447,18 @@ mod platform {
             };
             self.keep_selection_visible();
             unsafe { redraw_candidates(self) };
+        }
+
+        fn candidate_colors(&self, index: usize) -> Colors {
+            if index == self.selected {
+                self.config.selected
+            } else if index % 2 == 1 {
+                self.config
+                    .non_selected_secondary
+                    .unwrap_or(self.config.non_selected)
+            } else {
+                self.config.non_selected
+            }
         }
 
         fn accept(&mut self, hwnd: HWND) {
@@ -510,7 +509,7 @@ mod platform {
 
             let class_name = wide(CLASS_NAME);
             let wc = WNDCLASSW {
-                style: CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS,
+                style: 0,
                 lpfnWndProc: Some(window_proc),
                 hInstance: instance,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
@@ -538,17 +537,8 @@ mod platform {
             let mut app = Box::new(App::new(config, prompt, input_receiver));
             let style = WS_POPUP | WS_CLIPCHILDREN;
             let extended_style = WS_EX_TOPMOST;
-            let mut window_rect = RECT {
-                left: 0,
-                top: 0,
-                right: app.config.window_width as i32,
-                bottom: app.layout.input_height,
-            };
-            if AdjustWindowRectEx(&mut window_rect, style, 0, extended_style) == 0 {
-                return Err(io::Error::last_os_error());
-            }
-            let window_width = window_rect.right - window_rect.left;
-            let window_height = window_rect.bottom - window_rect.top;
+            let window_width = app.config.window_width as i32;
+            let window_height = app.layout.input_height;
             let x = (GetSystemMetrics(SM_CXSCREEN) - window_width) / 2;
             let y = (GetSystemMetrics(SM_CYSCREEN) - app.layout.client_height) / 3;
             let title = wide("fwmenu");
@@ -590,6 +580,12 @@ mod platform {
                 return Err(io::Error::last_os_error());
             }
 
+            app.candidate_surface = Some(CandidateSurface::new(
+                app.config.window_width as i32,
+                app.layout.candidate_height,
+                app.font,
+            )?);
+
             app.theme = OpenThemeData(
                 app.candidate_window,
                 wide("CompositedWindow::Window").as_ptr(),
@@ -599,7 +595,7 @@ mod platform {
                 return Err(io::Error::other("OpenThemeData failed for candidate text"));
             }
 
-            render_candidates(&mut app)?;
+            render_candidates(&app)?;
 
             UpdateWindow(hwnd);
             ShowWindow(hwnd, SW_SHOW);
@@ -730,32 +726,6 @@ mod platform {
                 }
                 0
             },
-            WM_SIZE => unsafe {
-                let width = loword(lparam as usize) as i32;
-                let border_weight = app.layout.border_weight;
-                let input_vertical_padding = app.layout.input_vertical_padding;
-                MoveWindow(
-                    app.edit,
-                    PAD + border_weight * 2
-                        + app.config.prompt_padding.left as i32
-                        + app.prompt_width,
-                    input_vertical_padding
-                        + border_weight * 2
-                        + app.config.prompt_padding.top as i32,
-                    (width
-                        - PAD * 2
-                        - border_weight * 4
-                        - app.config.prompt_padding.left as i32
-                        - app.config.prompt_padding.right as i32
-                        - app.prompt_width)
-                        .max(1),
-                    app.layout.edit_control_height,
-                    1,
-                );
-                app.keep_selection_visible();
-                InvalidateRect(hwnd, null(), 0);
-                0
-            },
             WM_COMMAND
                 if loword(wparam) == EDIT_ID as u16 && hiword(wparam) == EN_CHANGE as u16 =>
             unsafe {
@@ -789,28 +759,20 @@ mod platform {
                 }
                 0
             }
-            MSG_MOVE_UP => {
-                app.move_selection(hwnd, -1);
-                0
-            }
-            MSG_MOVE_DOWN => {
-                app.move_selection(hwnd, 1);
-                0
-            }
             MSG_PAGE_UP => {
-                app.move_selection(hwnd, -(app.visible_rows() as isize));
+                app.move_selection(-(app.visible_rows() as isize));
                 0
             }
             MSG_PAGE_DOWN => {
-                app.move_selection(hwnd, app.visible_rows() as isize);
+                app.move_selection(app.visible_rows() as isize);
                 0
             }
             MSG_CYCLE_UP => {
-                app.cycle_selection(hwnd, true);
+                app.cycle_selection(true);
                 0
             }
             MSG_CYCLE_DOWN => {
-                app.cycle_selection(hwnd, false);
+                app.cycle_selection(false);
                 0
             }
             MSG_ACCEPT => {
@@ -825,7 +787,7 @@ mod platform {
                 DestroyWindow(hwnd);
                 0
             },
-            WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => unsafe {
+            WM_CTLCOLOREDIT => unsafe {
                 let dc = wparam as HDC;
                 SetTextColor(dc, color(app.config.prompt.foreground));
                 SetBkColor(dc, color(app.config.prompt.background.rgb()));
@@ -871,7 +833,7 @@ mod platform {
         match message {
             WM_MOUSEWHEEL => {
                 let delta = hiword(wparam) as i16;
-                app.move_selection(app.window, if delta > 0 { -3 } else { 3 });
+                app.move_selection(if delta > 0 { -3 } else { 3 });
                 0
             }
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
@@ -913,20 +875,14 @@ mod platform {
         if message == WM_KEYDOWN {
             let parent = parent_data as HWND;
             let target = match wparam as u16 {
-                VK_UP => Some(MSG_MOVE_UP),
-                VK_DOWN => Some(MSG_MOVE_DOWN),
+                VK_UP => Some(MSG_CYCLE_UP),
+                VK_DOWN => Some(MSG_CYCLE_DOWN),
                 VK_PRIOR => Some(MSG_PAGE_UP),
                 VK_NEXT => Some(MSG_PAGE_DOWN),
                 VK_TAB if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => Some(MSG_CYCLE_UP),
                 VK_TAB => Some(MSG_CYCLE_DOWN),
                 VK_RETURN => Some(MSG_ACCEPT),
                 VK_ESCAPE => Some(MSG_CANCEL),
-                key if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 && key == b'P' as u16 => {
-                    Some(MSG_MOVE_UP)
-                }
-                key if unsafe { GetKeyState(VK_CONTROL as i32) } < 0 && key == b'N' as u16 => {
-                    Some(MSG_MOVE_DOWN)
-                }
                 _ => None,
             };
             if let Some(target) = target {
@@ -1036,20 +992,19 @@ mod platform {
         }
     }
 
-    unsafe fn redraw_candidates(app: &mut App) {
+    unsafe fn redraw_candidates(app: &App) {
         if !app.candidate_window.is_null() && app.theme != 0 {
             let _ = unsafe { render_candidates(app) };
         }
     }
 
-    unsafe fn render_candidates(app: &mut App) -> io::Result<()> {
+    unsafe fn render_candidates(app: &App) -> io::Result<()> {
         let width = app.config.window_width as i32;
         let height = app.layout.candidate_height;
-        if app.candidate_surface.is_none() {
-            app.candidate_surface =
-                Some(unsafe { CandidateSurface::new(width, height, app.font)? });
-        }
-        let surface = app.candidate_surface.as_ref().unwrap();
+        let surface = app
+            .candidate_surface
+            .as_ref()
+            .expect("candidate surface must be initialized before rendering");
         let dc = surface.dc;
 
         {
@@ -1089,15 +1044,6 @@ mod platform {
             {
                 let result_index = app.first_visible + visual_row;
                 let top = visual_row as i32 * app.layout.row_height;
-                let selected = result_index == app.selected;
-                let secondary = result_index % 2 == 1;
-                let unselected_colors = if secondary {
-                    app.config
-                        .non_selected_secondary
-                        .unwrap_or(app.config.non_selected)
-                } else {
-                    app.config.non_selected
-                };
                 let row = RECT {
                     left: app.layout.border_weight,
                     top,
@@ -1109,11 +1055,7 @@ mod platform {
                     width,
                     height,
                     &row,
-                    if selected {
-                        app.config.selected.background
-                    } else {
-                        unselected_colors.background
-                    },
+                    app.candidate_colors(result_index).background,
                 );
             }
         }
@@ -1150,15 +1092,7 @@ mod platform {
                 let result_index = app.first_visible + visual_row;
                 let row_top = visual_row as i32 * app.layout.row_height;
                 let text_top = row_top + app.config.candidate_padding.top as i32;
-                let selected = result_index == app.selected;
-                let secondary = result_index % 2 == 1;
-                let unselected_colors = if secondary {
-                    app.config
-                        .non_selected_secondary
-                        .unwrap_or(app.config.non_selected)
-                } else {
-                    app.config.non_selected
-                };
+                let candidate_colors = app.candidate_colors(result_index);
                 let item = &app.candidates[found.candidate].text;
                 text_ok &= unsafe {
                     draw_theme_highlighted(
@@ -1170,11 +1104,7 @@ mod platform {
                         text_top,
                         content_width,
                         app.layout.candidate_content_height,
-                        if selected {
-                            selected_foreground
-                        } else {
-                            color(unselected_colors.foreground)
-                        },
+                        color(candidate_colors.foreground),
                         selected_foreground,
                     )
                 };
@@ -1386,44 +1316,32 @@ mod platform {
     }
 
     unsafe fn measure_text_width(font: HFONT, text: &str) -> i32 {
-        if text.is_empty() {
-            return 0;
-        }
+        unsafe { measure_text(font, text) }.map_or(0, |size| size.cx)
+    }
 
+    unsafe fn measure_font_height(font: HFONT) -> Option<i32> {
+        unsafe { measure_text(font, "M") }.map(|size| size.cy)
+    }
+
+    unsafe fn measure_text(font: HFONT, text: &str) -> Option<SIZE> {
+        if font.is_null() || text.is_empty() {
+            return None;
+        }
         let dc = unsafe { CreateCompatibleDC(null_mut()) };
         if dc.is_null() {
-            return 0;
+            return None;
         }
         let old_font = unsafe { SelectObject(dc, font as HGDIOBJ) };
         let encoded: Vec<u16> = text.encode_utf16().collect();
         let mut size: SIZE = unsafe { zeroed() };
-        unsafe {
-            GetTextExtentPoint32W(dc, encoded.as_ptr(), encoded.len() as i32, &mut size);
-            SelectObject(dc, old_font);
-            DeleteDC(dc);
-        }
-        size.cx
-    }
-
-    unsafe fn measure_font_height(font: HFONT) -> Option<i32> {
-        if font.is_null() {
-            return None;
-        }
-        let dc = unsafe { CreateCompatibleDC(null_mut()) };
-        if dc.is_null() {
-            return None;
-        }
-        let old_font = unsafe { SelectObject(dc, font as HGDIOBJ) };
-        let sample = [b'M' as u16];
-        let mut size: SIZE = unsafe { zeroed() };
         let measured = unsafe {
-            GetTextExtentPoint32W(dc, sample.as_ptr(), sample.len() as i32, &mut size) != 0
+            GetTextExtentPoint32W(dc, encoded.as_ptr(), encoded.len() as i32, &mut size) != 0
         };
         unsafe {
             SelectObject(dc, old_font);
             DeleteDC(dc);
         }
-        measured.then_some(size.cy)
+        measured.then_some(size)
     }
 
     fn draw_plain(dc: HDC, text: &str, x: i32, y: i32, color: COLORREF) {
@@ -1457,12 +1375,10 @@ mod tests {
             parse_candidates("alpha\r\nbeta\n", '\n'),
             vec![
                 Candidate {
-                    text: "alpha".into(),
-                    input_order: 0
+                    text: "alpha".into()
                 },
                 Candidate {
-                    text: "beta".into(),
-                    input_order: 1
+                    text: "beta".into()
                 },
             ]
         );
