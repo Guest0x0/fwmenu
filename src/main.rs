@@ -1022,13 +1022,6 @@ mod platform {
                         unselected_colors.background
                     },
                 );
-                if selected {
-                    let accent = RECT {
-                        right: app.layout.border_weight + 10,
-                        ..row
-                    };
-                    fill_pixels(pixels, width, height, &accent, app.config.prompt.background);
-                }
             }
         }
 
