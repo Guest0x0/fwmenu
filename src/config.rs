@@ -135,6 +135,59 @@ pub struct Colors {
     pub foreground: Rgb,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Padding {
+    pub left: u32,
+    pub right: u32,
+    pub top: u32,
+    pub bottom: u32,
+}
+
+impl Padding {
+    const fn new(left: u32, right: u32, top: u32, bottom: u32) -> Self {
+        Self {
+            left,
+            right,
+            top,
+            bottom,
+        }
+    }
+
+    const fn all(value: u32) -> Self {
+        Self::new(value, value, value, value)
+    }
+}
+
+impl<'de> Deserialize<'de> for Padding {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum PaddingValue {
+            All(u32),
+            Sides(PaddingSides),
+        }
+
+        #[derive(Default, Deserialize)]
+        #[serde(default, deny_unknown_fields)]
+        struct PaddingSides {
+            left: u32,
+            right: u32,
+            top: u32,
+            bottom: u32,
+        }
+
+        Ok(match PaddingValue::deserialize(deserializer)? {
+            PaddingValue::All(value) => Self::all(value),
+            PaddingValue::Sides(sides) => {
+                Self::new(sides.left, sides.right, sides.top, sides.bottom)
+            }
+        })
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     pub background: Rgba,
@@ -143,9 +196,11 @@ pub struct Config {
     pub border_weight: u32,
     pub prompt: Colors,
     pub prompt_border: Rgb,
+    pub prompt_padding: Padding,
     pub selected: Colors,
     pub non_selected: Colors,
     pub non_selected_secondary: Option<Colors>,
+    pub candidate_padding: Padding,
     pub font: String,
     pub font_size: u32,
     pub window_width: u32,
@@ -164,6 +219,7 @@ impl Default for Config {
                 foreground: Rgb::new(238, 238, 242),
             },
             prompt_border: Rgb::new(82, 82, 92),
+            prompt_padding: Padding::default(),
             selected: Colors {
                 background: Rgba::opaque(Rgb::new(53, 61, 79)),
                 foreground: Rgb::new(104, 151, 255),
@@ -173,6 +229,7 @@ impl Default for Config {
                 foreground: Rgb::new(238, 238, 242),
             },
             non_selected_secondary: None,
+            candidate_padding: Padding::default(),
             font: "Segoe UI".to_owned(),
             font_size: 19,
             window_width: 720,
@@ -189,6 +246,7 @@ struct RawConfig {
     border: Option<Rgb>,
     border_weight: Option<u32>,
     prompt: Option<RawPromptColors>,
+    candidate: Option<RawCandidate>,
     selected: Option<RawColors>,
     non_selected: Option<RawNonSelectedColors>,
     font: Option<String>,
@@ -210,6 +268,13 @@ struct RawPromptColors {
     background: Option<Rgba>,
     foreground: Option<Rgb>,
     border: Option<Rgb>,
+    padding: Option<Padding>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct RawCandidate {
+    padding: Option<Padding>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -271,6 +336,11 @@ impl Config {
         if let Some(border) = prompt.border {
             config.prompt_border = border;
         }
+        if let Some(padding) = prompt.padding {
+            config.prompt_padding = padding;
+        }
+
+        let candidate_padding = raw.candidate.unwrap_or_default().padding;
 
         let selected = raw.selected.unwrap_or_default();
         merge_colors_with_global(
@@ -301,6 +371,9 @@ impl Config {
         if let Some(font_size) = raw.font_size {
             config.font_size = font_size;
         }
+        if let Some(padding) = candidate_padding {
+            config.candidate_padding = padding;
+        }
         if let Some(window_width) = raw.window_width {
             config.window_width = window_width;
         }
@@ -326,6 +399,17 @@ impl Config {
         }
         if !(1..=100).contains(&self.candidate_count) {
             return Err("candidate_count must be between 1 and 100".to_owned());
+        }
+        for (name, padding) in [
+            ("prompt.padding", self.prompt_padding),
+            ("candidate.padding", self.candidate_padding),
+        ] {
+            if [padding.left, padding.right, padding.top, padding.bottom]
+                .into_iter()
+                .any(|value| value > 4096)
+            {
+                return Err(format!("{name} values must be between 0 and 4096"));
+            }
         }
         Ok(())
     }
@@ -587,6 +671,42 @@ mod tests {
             Rgba::new(0x01, 0x02, 0x03, 0x00)
         );
         assert!(Config::from_json(r##"{ "foreground": "#FFFFFF80" }"##).is_err());
+    }
+
+    #[test]
+    fn padding_accepts_uniform_and_per_side_values() {
+        let uniform = Config::from_json(
+            r#"{
+                "prompt": { "padding": 12 },
+                "candidate": { "padding": 7 }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(uniform.prompt_padding, Padding::all(12));
+        assert_eq!(uniform.candidate_padding, Padding::all(7));
+
+        let per_side = Config::from_json(
+            r#"{
+                "prompt": { "padding": { "left": 20, "bottom": 4 } },
+                "candidate": { "padding": { "top": 3, "right": 9 } }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(per_side.prompt_padding, Padding::new(20, 0, 0, 4));
+        assert_eq!(per_side.candidate_padding, Padding::new(0, 9, 3, 0));
+    }
+
+    #[test]
+    fn omitted_padding_defaults_to_zero() {
+        let config = Config::from_json(r#"{ "font_size": 30 }"#).unwrap();
+        assert_eq!(config.prompt_padding, Padding::default());
+        assert_eq!(config.candidate_padding, Padding::default());
+    }
+
+    #[test]
+    fn invalid_padding_is_rejected() {
+        assert!(Config::from_json(r#"{ "prompt": { "padding": 4097 } }"#).is_err());
+        assert!(Config::from_json(r#"{ "candidate": { "padding": { "x": 1 } } }"#).is_err());
     }
 
     #[test]

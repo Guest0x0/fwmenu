@@ -68,7 +68,11 @@ All fields are optional, so a configuration can override only what it needs:
   "prompt": {
     "background": "#2A2A30",
     "foreground": "#EEEEF2",
-    "border": "#52525C"
+    "border": "#52525C",
+    "padding": { "left": 10, "right": 10, "bottom": 10 }
+  },
+  "candidate": {
+    "padding": 8
   },
   "selected": {
     "background": "#353D4FC0",
@@ -98,6 +102,13 @@ components in `prompt`, `selected`, and `non_selected`. The top-level `border`
 controls the window border, while `prompt.border` controls the input border.
 `border_weight` sets both border widths in pixels from 0 through 32; zero
 disables both borders.
+
+`prompt.padding` controls spacing inside the input bar, and
+`candidate.padding` controls spacing inside each candidate row. Padding shares
+the background of its input bar or candidate. A single number applies to all
+four directions. An object can contain `left`, `right`, `top`, and `bottom`;
+each omitted key defaults to zero. If the complete setting is omitted, fwmenu
+defaults all four sides to zero. Padding values may range from 0 through 4096.
 
 The optional `non_selected.secondary` style applies to the 2nd, 4th, and
 subsequent even rows in the filtered list. Its omitted fields inherit from the

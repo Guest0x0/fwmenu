@@ -202,8 +202,6 @@ mod platform {
     const CANDIDATE_CLASS_NAME: &str = "fwmenu.candidates";
     const EDIT_ID: usize = 100;
     const PAD: i32 = 14;
-    const INPUT_HORIZONTAL_PADDING: i32 = 10;
-    const INPUT_BOTTOM_PADDING: i32 = 10;
 
     const MSG_MOVE_UP: u32 = WM_APP + 1;
     const MSG_MOVE_DOWN: u32 = WM_APP + 2;
@@ -223,9 +221,10 @@ mod platform {
     struct Layout {
         border_weight: i32,
         edit_height: i32,
+        edit_control_height: i32,
         input_vertical_padding: i32,
         row_height: i32,
-        candidate_bottom_padding: i32,
+        candidate_content_height: i32,
         input_height: i32,
         candidate_height: i32,
         client_height: i32,
@@ -235,21 +234,27 @@ mod platform {
         fn new(config: &Config) -> Self {
             let font_size = config.font_size as i32;
             let border_weight = config.border_weight as i32;
-            let original_edit_height = (font_size + 11).max(26) + border_weight * 2;
+            let edit_control_height = (font_size + 11).max(26);
+            let original_edit_height = edit_control_height + border_weight * 2;
             let input_vertical_padding = original_edit_height / 3;
-            let edit_height = original_edit_height + INPUT_BOTTOM_PADDING;
+            let edit_height = original_edit_height
+                + config.prompt_padding.top as i32
+                + config.prompt_padding.bottom as i32;
             let search_height = edit_height + input_vertical_padding * 2;
-            let candidate_bottom_padding = font_size / 3;
-            let row_height = (font_size + 12).max(28) + candidate_bottom_padding;
+            let candidate_content_height = (font_size + 12).max(28);
+            let row_height = candidate_content_height
+                + config.candidate_padding.top as i32
+                + config.candidate_padding.bottom as i32;
             let input_height = border_weight + search_height;
             let candidate_height = row_height * config.candidate_count as i32 + border_weight;
             let client_height = input_height + candidate_height;
             Self {
                 border_weight,
                 edit_height,
+                edit_control_height,
                 input_vertical_padding,
                 row_height,
-                candidate_bottom_padding,
+                candidate_content_height,
                 input_height,
                 candidate_height,
                 client_height,
@@ -590,7 +595,8 @@ mod platform {
                     (app.config.window_width as i32
                         - PAD * 2
                         - app.layout.border_weight * 4
-                        - INPUT_HORIZONTAL_PADDING * 2
+                        - app.config.prompt_padding.left as i32
+                        - app.config.prompt_padding.right as i32
                         - 40)
                         .max(0),
                 );
@@ -607,14 +613,20 @@ mod platform {
                     edit_class.as_ptr(),
                     null(),
                     WS_CHILD | WS_TABSTOP | ES_AUTOHSCROLL as u32,
-                    PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING + app.prompt_width,
-                    input_vertical_padding + border_weight * 2,
-                    app.config.window_width as i32
+                    PAD + border_weight * 2
+                        + app.config.prompt_padding.left as i32
+                        + app.prompt_width,
+                    input_vertical_padding
+                        + border_weight * 2
+                        + app.config.prompt_padding.top as i32,
+                    (app.config.window_width as i32
                         - PAD * 2
                         - border_weight * 4
-                        - INPUT_HORIZONTAL_PADDING * 2
-                        - app.prompt_width,
-                    app.layout.edit_height - border_weight * 2 - INPUT_BOTTOM_PADDING,
+                        - app.config.prompt_padding.left as i32
+                        - app.config.prompt_padding.right as i32
+                        - app.prompt_width)
+                        .max(1),
+                    app.layout.edit_control_height,
                     hwnd,
                     EDIT_ID as *mut c_void,
                     GetModuleHandleW(null()),
@@ -635,15 +647,20 @@ mod platform {
                 let input_vertical_padding = app.layout.input_vertical_padding;
                 MoveWindow(
                     app.edit,
-                    PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING + app.prompt_width,
-                    input_vertical_padding + border_weight * 2,
+                    PAD + border_weight * 2
+                        + app.config.prompt_padding.left as i32
+                        + app.prompt_width,
+                    input_vertical_padding
+                        + border_weight * 2
+                        + app.config.prompt_padding.top as i32,
                     (width
                         - PAD * 2
                         - border_weight * 4
-                        - INPUT_HORIZONTAL_PADDING * 2
+                        - app.config.prompt_padding.left as i32
+                        - app.config.prompt_padding.right as i32
                         - app.prompt_width)
                         .max(1),
-                    app.layout.edit_height - border_weight * 2 - INPUT_BOTTOM_PADDING,
+                    app.layout.edit_control_height,
                     1,
                 );
                 app.keep_selection_visible();
@@ -895,10 +912,11 @@ mod platform {
         let border_weight = app.layout.border_weight;
 
         if !app.prompt.is_empty() {
-            let prompt_left = PAD + border_weight * 2 + INPUT_HORIZONTAL_PADDING;
-            let prompt_top = app.layout.input_vertical_padding + border_weight * 2;
-            let edit_content_height =
-                app.layout.edit_height - border_weight * 2 - INPUT_BOTTOM_PADDING;
+            let prompt_left = PAD + border_weight * 2 + app.config.prompt_padding.left as i32;
+            let prompt_top = app.layout.input_vertical_padding
+                + border_weight * 2
+                + app.config.prompt_padding.top as i32;
+            let edit_content_height = app.layout.edit_control_height;
             let saved = unsafe { SaveDC(dc) };
             unsafe {
                 IntersectClipRect(
@@ -1011,9 +1029,9 @@ mod platform {
                     app.config.non_selected
                 };
                 let row = RECT {
-                    left: app.layout.border_weight + 7,
+                    left: app.layout.border_weight,
                     top,
-                    right: width - app.layout.border_weight - 7,
+                    right: width - app.layout.border_weight,
                     bottom: top + app.layout.row_height,
                 };
                 fill_pixels(
@@ -1030,7 +1048,12 @@ mod platform {
             }
         }
 
-        let content_left = app.layout.border_weight + PAD;
+        let content_left = app.layout.border_weight + app.config.candidate_padding.left as i32;
+        let content_width = (width
+            - app.layout.border_weight * 2
+            - app.config.candidate_padding.left as i32
+            - app.config.candidate_padding.right as i32)
+            .max(0);
         let selected_foreground = color(app.config.selected.foreground);
         let mut text_ok = true;
         if app.matches.is_empty() && !app.input_pending {
@@ -1040,9 +1063,9 @@ mod platform {
                     dc,
                     "No matches",
                     content_left,
-                    0,
-                    width - content_left * 2,
-                    app.layout.row_height,
+                    app.config.candidate_padding.top as i32,
+                    content_width,
+                    app.layout.candidate_content_height,
                     color(app.config.foreground),
                 )
             };
@@ -1055,8 +1078,8 @@ mod platform {
                 .enumerate()
             {
                 let result_index = app.first_visible + visual_row;
-                let top = visual_row as i32 * app.layout.row_height;
-                let candidate_height = app.layout.row_height - app.layout.candidate_bottom_padding;
+                let row_top = visual_row as i32 * app.layout.row_height;
+                let text_top = row_top + app.config.candidate_padding.top as i32;
                 let selected = result_index == app.selected;
                 let secondary = result_index % 2 == 1;
                 let unselected_colors = if secondary {
@@ -1074,9 +1097,9 @@ mod platform {
                         item,
                         &found.indices,
                         content_left,
-                        top,
-                        width - content_left * 2,
-                        candidate_height,
+                        text_top,
+                        content_width,
+                        app.layout.candidate_content_height,
                         if selected {
                             selected_foreground
                         } else {
