@@ -1,10 +1,20 @@
-# fwmenu
+# fwmenu: fuzzy dmenu for windows
 
-`fwmenu` is a small, native Win32 fuzzy menu inspired by `dmenu`. It reads one
-candidate per line from standard input, filters the list as you type using
-skim's fuzzy matcher, and writes the selected candidate to standard output.
-Space-separated search terms are matched independently, and every term must
-match the candidate.
+`fwmenu` is a small, native Win32 fuzzy menu inspired by `dmenu` and `rofi`.
+It reads a list of candidates from standard input,
+opens a GUI window for interactively filtering and selecting a candidate,
+and output the selected candidate to standard output.
+
+Feature highlight:
+
+- extremely fast startup speed (~30ms from process startup to first frame)
+- fuzzy matching support with human-friendly scoring based on [skim](https://github.com/skim-rs/skim)
+- transparent background support
+
+## Disclaimer
+This program is mostly AI generated, and developed for personal use.
+I am sharing it in case other people need a `dmenu`/`rofi` alternative for Windows as well.
+Do not expect active new feature development (but I'll do basic maintainence and bug fix).
 
 ## Build
 
@@ -25,31 +35,34 @@ The executable will be at
 
 ## Use
 
-PowerShell:
+Like `dmenu`, `fwmenu` is a extremely flexible tool.
+You can use `fwmenu` to add interactive selection feature for various other applications,
+such as selecting file interactively in a command line text editor (in combination with `find` etc.).
 
-```powershell
-Get-ChildItem | ForEach-Object Name | fwmenu.exe --prompt "Open"
-```
+`fwmenu` support the following key bindings:
 
-Command Prompt:
+- up/down/Tab/Shift+Tab: cycle through candidates
+- PgUp/PgDown: scroll through candidates by page
+- Enter: exit and output currently selected candidate to standard output
+- Esc: exit without selecting a candidate, nothing will be written to standard output
 
-```bat
-(echo Firefox& echo Notepad& echo Terminal) | fwmenu.exe
-```
+Candidates can be filtered by typing.
+Only candidates matching typed pattern (in a fuzzy manner) will be visible.
+Remaining candidates will be sorted by how "good" they matches the pattern.
+Users can also filter with multiple space-separated patterns,
+in this case only candidates matching all patterns will remain.
 
-Type to filter; use Up/Down, Tab/Shift+Tab, or Page Up/Page Down to navigate;
-press Enter to choose and Escape to cancel. Clicking and double-clicking rows
-also works. Launching without piped input opens an empty menu immediately.
-Pressing Escape or switching focus to another window cancels the menu.
-Cancellation produces no output and exits with status 1.
+When `fwmenu` loses focus, it will exit automatically without selecting anything.
 
-Use `--prompt TEXT`, `-p TEXT`, or `--prompt=TEXT` to display a label on the
-left side of the input bar. A non-empty label is displayed with `: ` appended.
+`fwmenu` also support the following command line arguments:
 
-Use `--input-separator CHAR`, `--separator CHAR`, or `-s CHAR` to split input
-with a custom separator. The value must be exactly one Unicode character; the
-default is newline. When a custom separator is used, newline characters are
-preserved as candidate content.
+- `--prompt TEXT`, `-p TEXT`, or `--prompt=TEXT`:
+  display a label on the left side of the input bar
+- `--input-separator CHAR`, `--separator CHAR`, or `-s CHAR`:
+  split candidates using `CHAR` instead of newline from standard input.
+  Currently only single unicode character separator is supported.
+- `--config PATH`, `-c PATH`, or `--config=PATH`:
+  specify a custom config file path instead of the default one
 
 ## Configuration
 
@@ -93,15 +106,15 @@ All fields are optional, so a configuration can override only what it needs:
 }
 ```
 
-Foreground and border colors use `#RRGGBB`. Background colors accept either
-`#RRGGBB` or `#RRGGBBAA`; the latter supplies per-pixel alpha for the layered
-candidate window. The input area and its native edit control remain opaque, so
-alpha on `prompt.background` is ignored. Top-level `background` and
-`foreground` color the general window surface and provide fallbacks for omitted
-components in `prompt`, `selected`, and `non_selected`. The top-level `border`
-controls the window border, while `prompt.border` controls the input border.
-`border_weight` sets both border widths in pixels from 0 through 32; zero
-disables both borders.
+Foreground and border colors use `#RRGGBB`. Background colors accept either `#RRGGBB` or `#RRGGBBAA`.
+The input area does not support transparency currently,
+and the alpha value of `prompt.background` will be ignored.
+Top-level `background` and `foreground` color the general window surface and provide fallbacks for omitted
+components in `prompt`, `selected`, and `non_selected`.
+The top-level `border` controls the window border,
+while `prompt.border` controls the input border.
+`border_weight` sets both border widths in pixels from 0 through 32;
+zero disables both borders.
 
 `prompt.padding` controls spacing inside the input bar, and
 `candidate.padding` controls spacing inside each candidate row. Padding shares
