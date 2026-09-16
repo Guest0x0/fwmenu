@@ -11,6 +11,10 @@ Feature highlight:
 - fuzzy matching support with human-friendly scoring based on [skim](https://github.com/skim-rs/skim)
 - transparent background support
 
+Screenshot:
+
+![](./screenshot/screenshot.png)
+
 ## Disclaimer
 This program is mostly AI generated, and developed for personal use.
 I am sharing it in case other people need a `dmenu`/`rofi` alternative for Windows as well.
