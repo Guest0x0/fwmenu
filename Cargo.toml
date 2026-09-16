@@ -3,7 +3,7 @@ name = "fwmenu"
 version = "0.1.0"
 edition = "2024"
 description = "A tiny dmenu-like fuzzy launcher using the native Windows API"
-license = "MIT"
+license = "0BSD"
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
