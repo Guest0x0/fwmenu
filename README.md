@@ -18,7 +18,9 @@ Do not expect active new feature development (but I'll do basic maintainence and
 
 ## Build
 
-From Windows with the GNU Rust toolchain:
+Pre-compiled binary is available in GitHub release.
+
+Build from source on Windows:
 
 ```text
 cargo build --release
