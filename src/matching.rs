@@ -9,6 +9,8 @@ pub(crate) struct Candidate {
 pub(crate) struct Match {
     pub(crate) candidate: usize,
     score: i64,
+    tie_break_score: u8,
+    candidate_length: usize,
     pub(crate) indices: Vec<usize>,
 }
 
@@ -35,6 +37,8 @@ pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match>
             .map(|(candidate, _)| Match {
                 candidate,
                 score: 0,
+                tie_break_score: 0,
+                candidate_length: 0,
                 indices: Vec::new(),
             })
             .collect();
@@ -47,29 +51,56 @@ pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match>
         .filter_map(|(candidate, item)| {
             let mut total_score = 0i64;
             let mut all_indices = Vec::new();
+            let mut pattern_spans = Vec::with_capacity(patterns.len());
+            let mut starts_at_beginning = false;
+            let mut ends_at_end = false;
+            let candidate_length = item.text.chars().count();
 
-            for pattern in &patterns {
+            for (pattern_index, pattern) in patterns.iter().enumerate() {
                 let (score, mut indices) = matcher.fuzzy_indices(&item.text, pattern)?;
+                let first_index = indices.first().copied()?;
+                let last_index = indices.last().copied()?;
                 total_score = total_score.saturating_add(score);
+                if pattern_index == 0 {
+                    starts_at_beginning = first_index == 0;
+                }
+                if pattern_index + 1 == patterns.len() {
+                    ends_at_end = Some(last_index) == candidate_length.checked_sub(1);
+                }
+                pattern_spans.push((first_index, last_index));
                 all_indices.append(&mut indices);
             }
 
+            pattern_spans.sort_unstable();
+            let patterns_do_not_overlap = pattern_spans
+                .windows(2)
+                .all(|adjacent| adjacent[0].1 < adjacent[1].0);
+            let tie_break_score =
+                starts_at_beginning as u8 + ends_at_end as u8 + patterns_do_not_overlap as u8;
             all_indices.sort_unstable();
             all_indices.dedup();
             Some(Match {
                 candidate,
                 score: total_score,
+                tie_break_score,
+                candidate_length,
                 indices: all_indices,
             })
         })
         .collect();
 
+    sort_matches(&mut matches);
+    matches
+}
+
+fn sort_matches(matches: &mut [Match]) {
     matches.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
+            .then_with(|| b.tie_break_score.cmp(&a.tie_break_score))
+            .then_with(|| a.candidate_length.cmp(&b.candidate_length))
             .then_with(|| a.candidate.cmp(&b.candidate))
     });
-    matches
 }
 
 #[cfg(test)]
@@ -147,5 +178,77 @@ mod tests {
 
         assert_eq!(matches.len(), 1);
         assert_eq!(candidates[matches[0].candidate].text, "red green blue");
+    }
+
+    #[test]
+    fn derives_boundary_and_overlap_tie_breakers_from_each_pattern() {
+        let candidates = parse_candidates("abc\nabbc\nzabbcz\n", '\n');
+        let matches = fuzzy_matches(&candidates, "ab bc");
+        let find = |text: &str| {
+            matches
+                .iter()
+                .find(|found| candidates[found.candidate].text == text)
+                .unwrap()
+        };
+
+        let overlapping = find("abc");
+        assert_eq!(overlapping.tie_break_score, 2);
+
+        let separated = find("abbc");
+        assert_eq!(separated.tie_break_score, 3);
+
+        let unaligned = find("zabbcz");
+        assert_eq!(unaligned.tie_break_score, 1);
+    }
+
+    #[test]
+    fn treats_interleaved_fuzzy_match_spans_as_overlapping() {
+        let candidates = parse_candidates("abc\nacb\n", '\n');
+        let matches = fuzzy_matches(&candidates, "ac b");
+        let find = |text: &str| {
+            matches
+                .iter()
+                .find(|found| candidates[found.candidate].text == text)
+                .unwrap()
+        };
+
+        assert_eq!(find("abc").tie_break_score, 1);
+        assert_eq!(find("acb").tie_break_score, 3);
+    }
+
+    #[test]
+    fn uses_tie_break_bonuses_then_length_then_input_order() {
+        let ranked = |candidate,
+                      score,
+                      starts_at_beginning,
+                      ends_at_end,
+                      patterns_do_not_overlap,
+                      candidate_length| Match {
+            candidate,
+            score,
+            tie_break_score: starts_at_beginning as u8
+                + ends_at_end as u8
+                + patterns_do_not_overlap as u8,
+            candidate_length,
+            indices: Vec::new(),
+        };
+        let mut matches = vec![
+            ranked(0, 99, true, true, true, 1),
+            ranked(1, 100, false, false, false, 100),
+            ranked(2, 100, true, false, false, 2),
+            ranked(3, 100, true, true, false, 20),
+            ranked(4, 100, true, false, true, 10),
+            ranked(5, 100, true, true, false, 10),
+        ];
+
+        sort_matches(&mut matches);
+
+        assert_eq!(
+            matches
+                .iter()
+                .map(|found| found.candidate)
+                .collect::<Vec<_>>(),
+            [4, 5, 3, 2, 1, 0]
+        );
     }
 }

@@ -8,7 +8,7 @@ and output the selected candidate to standard output.
 Feature highlight:
 
 - extremely fast startup speed (~30ms from process startup to first frame)
-- fuzzy matching support with human-friendly scoring based on [skim](https://github.com/skim-rs/skim)
+- fuzzy matching support with human-friendly scoring based on [skim](https://github.com/skim-rs/skim) plus extra heuristic for multiple pattern
 - transparent background support
 
 Screenshot:
