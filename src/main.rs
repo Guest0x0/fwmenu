@@ -14,7 +14,7 @@ mod stdin;
 
 #[cfg(windows)]
 fn main() {
-    let (config, prompt, input_separator, escape_newlines, initial_text) =
+    let (config, prompt, input_separator, escape_newlines, initial_text, reverse) =
         match config::Config::load_from_command_line() {
             Ok(options) => options,
             Err(error) => {
@@ -29,6 +29,7 @@ fn main() {
         input_separator,
         escape_newlines,
         initial_text,
+        reverse,
     ) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();

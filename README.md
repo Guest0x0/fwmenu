@@ -66,6 +66,9 @@ When `fwmenu` loses focus, it will exit automatically without selecting anything
   display a label on the left side of the input bar
 - `--initial-text TEXT` or `--initial-text=TEXT`:
   initialize the input bar and filter candidates using `TEXT`
+- `--reverse`: display candidates in reverse input order when unfiltered. When
+  filtering, fuzzy-match ranking takes precedence and reverse input order is
+  used only to break otherwise equal matches
 - `--input-separator CHAR`, `--separator CHAR`, or `-s CHAR`:
   split candidates using `CHAR` instead of newline from standard input.
   Currently only single unicode character separator is supported.

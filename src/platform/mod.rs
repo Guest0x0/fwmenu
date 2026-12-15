@@ -101,6 +101,7 @@ struct App {
     candidates: Vec<Candidate>,
     matches: Vec<Match>,
     query: String,
+    reverse: bool,
     selected: usize,
     first_visible: usize,
     chosen: Option<String>,
@@ -129,6 +130,7 @@ impl App {
         config: Config,
         prompt: String,
         initial_text: String,
+        reverse: bool,
         input_receiver: Receiver<io::Result<Vec<Candidate>>>,
     ) -> Self {
         let layout = Layout::new(&config);
@@ -142,6 +144,7 @@ impl App {
             candidates: Vec::new(),
             matches: Vec::new(),
             query: initial_text,
+            reverse,
             selected: 0,
             first_visible: 0,
             chosen: None,
@@ -167,7 +170,7 @@ impl App {
     }
 
     fn refresh(&mut self) {
-        self.matches = fuzzy_matches(&self.candidates, &self.query);
+        self.matches = fuzzy_matches(&self.candidates, &self.query, self.reverse);
         self.selected = 0;
         self.first_visible = 0;
     }
@@ -332,6 +335,7 @@ pub(super) fn run(
     input_separator: char,
     escape_newlines: bool,
     initial_text: String,
+    reverse: bool,
 ) -> io::Result<Option<String>> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -367,7 +371,13 @@ pub(super) fn run(
         }
 
         let (input_sender, input_receiver) = mpsc::channel();
-        let mut app = Box::new(App::new(config, prompt, initial_text, input_receiver));
+        let mut app = Box::new(App::new(
+            config,
+            prompt,
+            initial_text,
+            reverse,
+            input_receiver,
+        ));
         let style = WS_POPUP | WS_CLIPCHILDREN;
         let extended_style = WS_EX_TOPMOST;
         let window_width = app.config.window_width as i32;

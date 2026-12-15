@@ -287,13 +287,14 @@ struct RawNonSelectedColors {
 
 impl Config {
     #[cfg(windows)]
-    pub fn load_from_command_line() -> Result<(Self, String, char, bool, String), String> {
+    pub fn load_from_command_line() -> Result<(Self, String, char, bool, String, bool), String> {
         let Arguments {
             config_path,
             prompt,
             input_separator,
             escape_newlines,
             initial_text,
+            reverse,
         } = parse_arguments(env::args_os().skip(1))?;
         let path_was_explicit = config_path.is_some();
         let path = config_path.or_else(default_config_path);
@@ -318,6 +319,7 @@ impl Config {
             input_separator,
             escape_newlines,
             initial_text,
+            reverse,
         ))
     }
 
@@ -457,6 +459,7 @@ struct Arguments {
     input_separator: char,
     escape_newlines: bool,
     initial_text: String,
+    reverse: bool,
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
@@ -466,8 +469,14 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
     let mut input_separator = None;
     let mut escape_newlines = false;
     let mut initial_text = None;
+    let mut reverse = false;
     while let Some(argument) = args.next() {
-        if argument == "--escape-newlines" {
+        if argument == "--reverse" {
+            if reverse {
+                return Err("--reverse may only be specified once".to_owned());
+            }
+            reverse = true;
+        } else if argument == "--escape-newlines" {
             if escape_newlines {
                 return Err("--escape-newlines may only be specified once".to_owned());
             }
@@ -558,6 +567,7 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
         input_separator,
         escape_newlines,
         initial_text: initial_text.unwrap_or_default(),
+        reverse,
     })
 }
 
@@ -760,6 +770,7 @@ mod tests {
                 OsString::from("Run"),
                 OsString::from("--initial-text"),
                 OsString::from("fir"),
+                OsString::from("--reverse"),
             ])
             .unwrap(),
             Arguments {
@@ -768,6 +779,7 @@ mod tests {
                 input_separator: '\n',
                 escape_newlines: false,
                 initial_text: "fir".to_owned(),
+                reverse: true,
             }
         );
         assert_eq!(
@@ -783,11 +795,13 @@ mod tests {
                 input_separator: '\n',
                 escape_newlines: false,
                 initial_text: "term".to_owned(),
+                reverse: false,
             }
         );
         let defaults = parse_arguments([]).unwrap();
         assert_eq!(defaults.prompt, "");
         assert_eq!(defaults.initial_text, "");
+        assert!(!defaults.reverse);
         assert!(
             parse_arguments([OsString::from("--escape-newlines")])
                 .unwrap()
@@ -815,6 +829,11 @@ mod tests {
         assert!(parse_arguments([
             OsString::from("--escape-newlines"),
             OsString::from("--escape-newlines"),
+        ])
+        .is_err());
+        assert!(parse_arguments([
+            OsString::from("--reverse"),
+            OsString::from("--reverse"),
         ])
         .is_err());
         assert!(parse_arguments([

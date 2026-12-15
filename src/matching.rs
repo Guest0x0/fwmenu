@@ -80,10 +80,10 @@ fn parse_candidates_with_escaped_newlines(input: &str) -> Vec<Candidate> {
     candidates
 }
 
-pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match> {
+pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str, reverse: bool) -> Vec<Match> {
     let patterns: Vec<_> = query.split_whitespace().collect();
     if patterns.is_empty() {
-        return candidates
+        let mut matches: Vec<_> = candidates
             .iter()
             .enumerate()
             .map(|(candidate, _)| Match {
@@ -94,6 +94,10 @@ pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match>
                 indices: Vec::new(),
             })
             .collect();
+        if reverse {
+            matches.reverse();
+        }
+        return matches;
     }
 
     let matcher = SkimMatcherV2::default().smart_case();
@@ -141,17 +145,23 @@ pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match>
         })
         .collect();
 
-    sort_matches(&mut matches);
+    sort_matches(&mut matches, reverse);
     matches
 }
 
-fn sort_matches(matches: &mut [Match]) {
+fn sort_matches(matches: &mut [Match], reverse: bool) {
     matches.sort_by(|a, b| {
         b.score
             .cmp(&a.score)
             .then_with(|| b.tie_break_score.cmp(&a.tie_break_score))
             .then_with(|| a.candidate_length.cmp(&b.candidate_length))
-            .then_with(|| a.candidate.cmp(&b.candidate))
+            .then_with(|| {
+                if reverse {
+                    b.candidate.cmp(&a.candidate)
+                } else {
+                    a.candidate.cmp(&b.candidate)
+                }
+            })
     });
 }
 
@@ -246,7 +256,7 @@ mod tests {
     #[test]
     fn empty_query_preserves_input_order() {
         let candidates = parse_candidates("zeta\nalpha\nbeta\n", '\n', false);
-        let matches = fuzzy_matches(&candidates, "");
+        let matches = fuzzy_matches(&candidates, "", false);
         let texts: Vec<_> = matches
             .iter()
             .map(|item| &candidates[item.candidate].text)
@@ -255,9 +265,20 @@ mod tests {
     }
 
     #[test]
+    fn empty_query_can_reverse_input_order() {
+        let candidates = parse_candidates("zeta\nalpha\nbeta\n", '\n', false);
+        let matches = fuzzy_matches(&candidates, "", true);
+        let texts: Vec<_> = matches
+            .iter()
+            .map(|item| &candidates[item.candidate].text)
+            .collect();
+        assert_eq!(texts, ["beta", "alpha", "zeta"]);
+    }
+
+    #[test]
     fn fuzzy_query_filters_and_returns_highlights() {
         let candidates = parse_candidates("Firefox\nFile Explorer\nTerminal\n", '\n', false);
-        let matches = fuzzy_matches(&candidates, "fx");
+        let matches = fuzzy_matches(&candidates, "fx", false);
         assert!(!matches.is_empty());
         assert!(matches.iter().all(|item| !item.indices.is_empty()));
         assert!(
@@ -270,7 +291,7 @@ mod tests {
     #[test]
     fn space_separated_patterns_match_independently() {
         let candidates = parse_candidates("alphabet\nalpha\nbeta\n", '\n', false);
-        let matches = fuzzy_matches(&candidates, "alp   bet");
+        let matches = fuzzy_matches(&candidates, "alp   bet", false);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(candidates[matches[0].candidate].text, "alphabet");
@@ -280,7 +301,7 @@ mod tests {
     #[test]
     fn every_space_separated_pattern_must_match() {
         let candidates = parse_candidates("red green blue\nred green\ngreen blue\n", '\n', false);
-        let matches = fuzzy_matches(&candidates, "red blue");
+        let matches = fuzzy_matches(&candidates, "red blue", false);
 
         assert_eq!(matches.len(), 1);
         assert_eq!(candidates[matches[0].candidate].text, "red green blue");
@@ -289,7 +310,7 @@ mod tests {
     #[test]
     fn derives_boundary_and_overlap_tie_breakers_from_each_pattern() {
         let candidates = parse_candidates("abc\nabbc\nzabbcz\n", '\n', false);
-        let matches = fuzzy_matches(&candidates, "ab bc");
+        let matches = fuzzy_matches(&candidates, "ab bc", false);
         let find = |text: &str| {
             matches
                 .iter()
@@ -310,7 +331,7 @@ mod tests {
     #[test]
     fn treats_interleaved_fuzzy_match_spans_as_overlapping() {
         let candidates = parse_candidates("abc\nacb\n", '\n', false);
-        let matches = fuzzy_matches(&candidates, "ac b");
+        let matches = fuzzy_matches(&candidates, "ac b", false);
         let find = |text: &str| {
             matches
                 .iter()
@@ -347,7 +368,7 @@ mod tests {
             ranked(5, 100, true, true, false, 10),
         ];
 
-        sort_matches(&mut matches);
+        sort_matches(&mut matches, false);
 
         assert_eq!(
             matches
@@ -355,6 +376,28 @@ mod tests {
                 .map(|found| found.candidate)
                 .collect::<Vec<_>>(),
             [4, 5, 3, 2, 1, 0]
+        );
+    }
+
+    #[test]
+    fn reverse_order_is_only_the_final_filter_tie_breaker() {
+        let ranked = |candidate, score| Match {
+            candidate,
+            score,
+            tie_break_score: 0,
+            candidate_length: 10,
+            indices: Vec::new(),
+        };
+        let mut matches = vec![ranked(0, 100), ranked(1, 99), ranked(2, 100)];
+
+        sort_matches(&mut matches, true);
+
+        assert_eq!(
+            matches
+                .iter()
+                .map(|found| found.candidate)
+                .collect::<Vec<_>>(),
+            [2, 0, 1]
         );
     }
 }
