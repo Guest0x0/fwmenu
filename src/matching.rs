@@ -14,6 +14,14 @@ pub(crate) struct Match {
     pub(crate) indices: Vec<usize>,
 }
 
+pub(crate) fn parse_candidate_bytes(
+    input: &[u8],
+    separator: char,
+    escape_newlines: bool,
+) -> Vec<Candidate> {
+    parse_candidates(&String::from_utf8_lossy(input), separator, escape_newlines)
+}
+
 pub(crate) fn parse_candidates(
     input: &str,
     separator: char,
@@ -215,6 +223,21 @@ mod tests {
                 },
                 Candidate {
                     text: "second".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn invalid_utf8_is_replaced_during_candidate_parsing() {
+        assert_eq!(
+            parse_candidate_bytes(b"valid\ninv\x80alid\n", '\n', false),
+            [
+                Candidate {
+                    text: "valid".into(),
+                },
+                Candidate {
+                    text: "inv\u{fffd}alid".into(),
                 },
             ]
         );

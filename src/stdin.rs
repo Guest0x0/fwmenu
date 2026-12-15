@@ -1,6 +1,6 @@
 use std::io::{self, IsTerminal, Read};
 
-use crate::matching::{Candidate, parse_candidates};
+use crate::matching::{Candidate, parse_candidate_bytes};
 
 pub(crate) fn read_candidates(
     separator: char,
@@ -11,13 +11,13 @@ pub(crate) fn read_candidates(
         return Ok(Vec::new());
     }
 
-    let mut input = String::new();
-    if let Err(error) = stdin.read_to_string(&mut input) {
+    let mut input = Vec::new();
+    if let Err(error) = stdin.read_to_end(&mut input) {
         if error.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_INVALID_HANDLE as i32)
         {
             return Ok(Vec::new());
         }
         return Err(error);
     }
-    Ok(parse_candidates(&input, separator, escape_newlines))
+    Ok(parse_candidate_bytes(&input, separator, escape_newlines))
 }
