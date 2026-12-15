@@ -288,7 +288,8 @@ pub(super) unsafe fn render_candidates(app: &App) -> io::Result<()> {
                     content_left,
                     text_top,
                     content_width,
-                    row_geometry.content_height,
+                    row_geometry.text_span_height,
+                    app.layout.candidate_line_height,
                     app.layout.candidate_content_height,
                     color(candidate_colors.foreground),
                     selected_foreground,
@@ -374,7 +375,8 @@ unsafe fn draw_theme_highlighted(
     y: i32,
     width: i32,
     height: i32,
-    line_height: i32,
+    line_stride: i32,
+    text_height: i32,
     base_color: COLORREF,
     matched_color: COLORREF,
 ) -> bool {
@@ -393,7 +395,7 @@ unsafe fn draw_theme_highlighted(
             cursor,
             line_y,
             x + width,
-            line_height,
+            text_height,
             matched,
             base_color,
             matched_color,
@@ -411,7 +413,7 @@ unsafe fn draw_theme_highlighted(
                 run.clear();
             }
             cursor = x;
-            line_y += line_height;
+            line_y += line_stride;
             run_is_match = false;
             if line_y >= y + height {
                 break;

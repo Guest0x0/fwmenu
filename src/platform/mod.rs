@@ -49,6 +49,7 @@ struct Layout {
     edit_control_height: i32,
     input_vertical_padding: i32,
     candidate_content_height: i32,
+    candidate_line_height: i32,
     input_height: i32,
     candidate_height: i32,
     client_height: i32,
@@ -66,11 +67,12 @@ impl Layout {
             + config.prompt_padding.bottom as i32;
         let search_height = edit_height + input_vertical_padding * 2;
         let candidate_content_height = (font_size + 12).max(28);
-        let row_height = candidate_content_height
+        let candidate_line_height = candidate_content_height
             + config.candidate_padding.top as i32
             + config.candidate_padding.bottom as i32;
         let input_height = border_weight + search_height;
-        let candidate_height = row_height * config.candidate_count as i32 + border_weight;
+        let candidate_height =
+            candidate_line_height * config.candidate_count as i32 + border_weight;
         let client_height = input_height + candidate_height;
         Self {
             border_weight,
@@ -78,6 +80,7 @@ impl Layout {
             edit_control_height,
             input_vertical_padding,
             candidate_content_height,
+            candidate_line_height,
             input_height,
             candidate_height,
             client_height,
@@ -90,7 +93,7 @@ struct VisibleCandidate {
     result_index: usize,
     top: i32,
     height: i32,
-    content_height: i32,
+    text_span_height: i32,
     fully_visible: bool,
 }
 
@@ -190,15 +193,15 @@ impl App {
             }
             let line_count = self.candidate_line_count(result_index);
             let displayed_lines = line_count.min(remaining_lines);
-            let content_height = self.layout.candidate_content_height * displayed_lines as i32;
-            let height = content_height
-                + self.config.candidate_padding.top as i32
-                + self.config.candidate_padding.bottom as i32;
+            let height = self.layout.candidate_line_height * displayed_lines as i32;
+            let text_span_height = height
+                - self.config.candidate_padding.top as i32
+                - self.config.candidate_padding.bottom as i32;
             visible.push(VisibleCandidate {
                 result_index,
                 top,
                 height,
-                content_height,
+                text_span_height,
                 fully_visible: displayed_lines == line_count,
             });
             top += height;
