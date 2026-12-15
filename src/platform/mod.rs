@@ -219,6 +219,14 @@ impl App {
     }
 
     fn keep_selection_visible(&mut self) {
+        let line_budget = self.config.candidate_count;
+        if self.candidate_line_count(self.selected) > line_budget {
+            // Oversized candidates are clipped, never scrolled line by line. Anchoring the
+            // selected candidate here ensures the next navigation step moves past it.
+            self.first_visible = self.selected;
+            return;
+        }
+
         if self.selected < self.first_visible {
             self.first_visible = self.selected;
             return;
@@ -232,7 +240,6 @@ impl App {
             return;
         }
 
-        let line_budget = self.config.candidate_count;
         let mut used_lines = self.candidate_line_count(self.selected).min(line_budget);
         let mut first = self.selected;
         while first > self.first_visible {
