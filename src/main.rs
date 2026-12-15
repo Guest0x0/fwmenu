@@ -14,7 +14,7 @@ mod stdin;
 
 #[cfg(windows)]
 fn main() {
-    let (config, prompt, input_separator, escape_newlines) =
+    let (config, prompt, input_separator, escape_newlines, initial_text) =
         match config::Config::load_from_command_line() {
             Ok(options) => options,
             Err(error) => {
@@ -23,7 +23,13 @@ fn main() {
             }
         };
 
-    match platform::run(config, prompt, input_separator, escape_newlines) {
+    match platform::run(
+        config,
+        prompt,
+        input_separator,
+        escape_newlines,
+        initial_text,
+    ) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();
             if writeln!(stdout, "{selection}")

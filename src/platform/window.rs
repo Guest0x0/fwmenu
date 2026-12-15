@@ -6,21 +6,23 @@ use std::sync::mpsc::TryRecvError;
 
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Gdi::{
-    BeginPaint, CLIP_DEFAULT_PRECIS, CreateFontW, CreateSolidBrush, DEFAULT_CHARSET, DEFAULT_PITCH,
-    EndPaint, FF_DONTCARE, FW_NORMAL, FillRect, HDC, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SetBkColor,
-    SetTextColor,
+    BeginPaint, CreateFontW, CreateSolidBrush, EndPaint, FillRect, SetBkColor, SetTextColor,
+    CLIP_DEFAULT_PRECIS, DEFAULT_CHARSET, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HDC,
+    OUT_DEFAULT_PRECIS, PAINTSTRUCT,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::UI::Controls::EM_SETSEL;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, VK_DOWN, VK_ESCAPE, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_TAB, VK_UP,
 };
 use windows_sys::Win32::UI::Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA,
-    GetClientRect, GetWindowLongPtrW, GetWindowTextLengthW, GetWindowTextW, PostQuitMessage,
-    SendMessageW, SetWindowLongPtrW, WA_INACTIVE, WM_ACTIVATE, WM_CHAR, WM_COMMAND, WM_CREATE,
-    WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT, WM_SETFONT, WS_CHILD, WS_TABSTOP,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetClientRect, GetWindowLongPtrW,
+    GetWindowTextLengthW, GetWindowTextW, PostQuitMessage, SendMessageW, SetWindowLongPtrW,
+    SetWindowTextW, EN_CHANGE, ES_AUTOHSCROLL, GWLP_USERDATA, WA_INACTIVE, WM_ACTIVATE, WM_CHAR,
+    WM_COMMAND, WM_CREATE, WM_CTLCOLOREDIT, WM_DESTROY, WM_ERASEBKGND, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_MOUSEWHEEL, WM_NCCREATE, WM_NCDESTROY, WM_PAINT,
+    WM_SETFONT, WS_CHILD, WS_TABSTOP,
 };
 
 use super::render::{
@@ -28,8 +30,8 @@ use super::render::{
     redraw_candidates,
 };
 use super::{
-    App, EDIT_ID, MSG_ACCEPT, MSG_CANCEL, MSG_CYCLE_DOWN, MSG_CYCLE_UP, MSG_INPUT_READY,
-    MSG_PAGE_DOWN, MSG_PAGE_UP, PAD, wide,
+    wide, App, EDIT_ID, MSG_ACCEPT, MSG_CANCEL, MSG_CYCLE_DOWN, MSG_CYCLE_UP, MSG_INPUT_READY,
+    MSG_PAGE_DOWN, MSG_PAGE_UP, PAD,
 };
 
 pub(super) unsafe extern "system" fn window_proc(
@@ -111,6 +113,14 @@ pub(super) unsafe extern "system" fn window_proc(
             SendMessageW(app.edit, WM_SETFONT, app.font as WPARAM, 1);
             if SetWindowSubclass(app.edit, Some(edit_proc), EDIT_ID, hwnd as usize) == 0 {
                 return -1;
+            }
+            if !app.query.is_empty() {
+                let initial_text = wide(&app.query);
+                if SetWindowTextW(app.edit, initial_text.as_ptr()) == 0 {
+                    return -1;
+                }
+                let end = GetWindowTextLengthW(app.edit) as usize;
+                SendMessageW(app.edit, EM_SETSEL, end, end as LPARAM);
             }
             0
         },

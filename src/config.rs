@@ -287,12 +287,13 @@ struct RawNonSelectedColors {
 
 impl Config {
     #[cfg(windows)]
-    pub fn load_from_command_line() -> Result<(Self, String, char, bool), String> {
+    pub fn load_from_command_line() -> Result<(Self, String, char, bool, String), String> {
         let Arguments {
             config_path,
             prompt,
             input_separator,
             escape_newlines,
+            initial_text,
         } = parse_arguments(env::args_os().skip(1))?;
         let path_was_explicit = config_path.is_some();
         let path = config_path.or_else(default_config_path);
@@ -311,7 +312,13 @@ impl Config {
             },
             None => Ok(Self::default()),
         }?;
-        Ok((config, prompt, input_separator, escape_newlines))
+        Ok((
+            config,
+            prompt,
+            input_separator,
+            escape_newlines,
+            initial_text,
+        ))
     }
 
     fn from_json(json: &str) -> Result<Self, String> {
@@ -449,6 +456,7 @@ struct Arguments {
     prompt: String,
     input_separator: char,
     escape_newlines: bool,
+    initial_text: String,
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
@@ -457,6 +465,7 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
     let mut prompt = None;
     let mut input_separator = None;
     let mut escape_newlines = false;
+    let mut initial_text = None;
     while let Some(argument) = args.next() {
         if argument == "--escape-newlines" {
             if escape_newlines {
@@ -501,6 +510,24 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
                 return Err("--prompt may only be specified once".to_owned());
             }
             prompt = Some(value.to_owned());
+        } else if argument == "--initial-text" {
+            if initial_text.is_some() {
+                return Err("--initial-text may only be specified once".to_owned());
+            }
+            initial_text = Some(
+                args.next()
+                    .ok_or_else(|| "--initial-text requires text".to_owned())?
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        } else if let Some(value) = argument
+            .to_str()
+            .and_then(|arg| arg.strip_prefix("--initial-text="))
+        {
+            if initial_text.is_some() {
+                return Err("--initial-text may only be specified once".to_owned());
+            }
+            initial_text = Some(value.to_owned());
         } else if argument == "--input-separator" || argument == "--separator" || argument == "-s" {
             if input_separator.is_some() {
                 return Err("--input-separator may only be specified once".to_owned());
@@ -530,6 +557,7 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
         prompt: prompt.unwrap_or_default(),
         input_separator,
         escape_newlines,
+        initial_text: initial_text.unwrap_or_default(),
     })
 }
 
@@ -730,6 +758,8 @@ mod tests {
                 OsString::from("menu.json"),
                 OsString::from("--prompt"),
                 OsString::from("Run"),
+                OsString::from("--initial-text"),
+                OsString::from("fir"),
             ])
             .unwrap(),
             Arguments {
@@ -737,12 +767,14 @@ mod tests {
                 prompt: "Run".to_owned(),
                 input_separator: '\n',
                 escape_newlines: false,
+                initial_text: "fir".to_owned(),
             }
         );
         assert_eq!(
             parse_arguments([
                 OsString::from("--config=other.json"),
                 OsString::from("--prompt=Choose"),
+                OsString::from("--initial-text=term"),
             ])
             .unwrap(),
             Arguments {
@@ -750,9 +782,12 @@ mod tests {
                 prompt: "Choose".to_owned(),
                 input_separator: '\n',
                 escape_newlines: false,
+                initial_text: "term".to_owned(),
             }
         );
-        assert_eq!(parse_arguments([]).unwrap().prompt, "");
+        let defaults = parse_arguments([]).unwrap();
+        assert_eq!(defaults.prompt, "");
+        assert_eq!(defaults.initial_text, "");
         assert!(
             parse_arguments([OsString::from("--escape-newlines")])
                 .unwrap()
@@ -771,32 +806,32 @@ mod tests {
             '🦀'
         );
         assert!(parse_arguments([OsString::from("--prompt")]).is_err());
-        assert!(
-            parse_arguments([
-                OsString::from("--escape-newlines"),
-                OsString::from("--escape-newlines"),
-            ])
-            .is_err()
-        );
-        assert!(
-            parse_arguments([
-                OsString::from("--escape-newlines"),
-                OsString::from("--separator=|"),
-            ])
-            .is_err()
-        );
+        assert!(parse_arguments([OsString::from("--initial-text")]).is_err());
+        assert!(parse_arguments([
+            OsString::from("--initial-text=one"),
+            OsString::from("--initial-text=two"),
+        ])
+        .is_err());
+        assert!(parse_arguments([
+            OsString::from("--escape-newlines"),
+            OsString::from("--escape-newlines"),
+        ])
+        .is_err());
+        assert!(parse_arguments([
+            OsString::from("--escape-newlines"),
+            OsString::from("--separator=|"),
+        ])
+        .is_err());
         assert!(parse_arguments([OsString::from("-s")]).is_err());
         assert!(parse_arguments([OsString::from("--separator=")]).is_err());
         assert!(
             parse_arguments([OsString::from("--input-separator"), OsString::from("ab"),]).is_err()
         );
-        assert!(
-            parse_arguments([
-                OsString::from("-p"),
-                OsString::from("one"),
-                OsString::from("--prompt=two"),
-            ])
-            .is_err()
-        );
+        assert!(parse_arguments([
+            OsString::from("-p"),
+            OsString::from("one"),
+            OsString::from("--prompt=two"),
+        ])
+        .is_err());
     }
 }

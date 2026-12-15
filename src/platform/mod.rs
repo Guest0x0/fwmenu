@@ -6,24 +6,24 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::Graphics::Gdi::{DeleteObject, HBRUSH, HFONT, HGDIOBJ, UpdateWindow};
+use windows_sys::Win32::Graphics::Gdi::{DeleteObject, UpdateWindow, HBRUSH, HFONT, HGDIOBJ};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::{CloseThemeData, HTHEME, OpenThemeData};
+use windows_sys::Win32::UI::Controls::{CloseThemeData, OpenThemeData, HTHEME};
 use windows_sys::Win32::UI::HiDpi::{
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, SetProcessDpiAwarenessContext,
+    SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CS_DBLCLKS, CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics,
-    IDC_ARROW, LoadCursorW, MSG, PostMessageW, RegisterClassW, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW,
-    SW_SHOWNOACTIVATE, SetForegroundWindow, ShowWindow, TranslateMessage, WM_APP, WNDCLASSW,
+    CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, GetSystemMetrics, LoadCursorW,
+    PostMessageW, RegisterClassW, SetForegroundWindow, ShowWindow, TranslateMessage, CS_DBLCLKS,
+    IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_SHOW, SW_SHOWNOACTIVATE, WM_APP, WNDCLASSW,
     WS_CLIPCHILDREN, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::config::{Colors, Config};
-use crate::matching::{Candidate, Match, fuzzy_matches};
+use crate::matching::{fuzzy_matches, Candidate, Match};
 
-use render::{CandidateSurface, redraw_candidates, render_candidates};
+use render::{redraw_candidates, render_candidates, CandidateSurface};
 use window::{candidate_window_proc, window_proc};
 
 mod render;
@@ -125,6 +125,7 @@ impl App {
     fn new(
         config: Config,
         prompt: String,
+        initial_text: String,
         input_receiver: Receiver<io::Result<Vec<Candidate>>>,
     ) -> Self {
         let layout = Layout::new(&config);
@@ -137,7 +138,7 @@ impl App {
         Self {
             candidates: Vec::new(),
             matches: Vec::new(),
-            query: String::new(),
+            query: initial_text,
             selected: 0,
             first_visible: 0,
             chosen: None,
@@ -320,6 +321,7 @@ pub(super) fn run(
     prompt: String,
     input_separator: char,
     escape_newlines: bool,
+    initial_text: String,
 ) -> io::Result<Option<String>> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -355,7 +357,7 @@ pub(super) fn run(
         }
 
         let (input_sender, input_receiver) = mpsc::channel();
-        let mut app = Box::new(App::new(config, prompt, input_receiver));
+        let mut app = Box::new(App::new(config, prompt, initial_text, input_receiver));
         let style = WS_POPUP | WS_CLIPCHILDREN;
         let extended_style = WS_EX_TOPMOST;
         let window_width = app.config.window_width as i32;
