@@ -155,3 +155,31 @@ Font size and window width are measured in pixels. `window_width` may be
 between 200 and 16384. `candidate_count`, which may be between 1 and 100,
 controls the maximum number of candidate text lines displayed at once. A
 multi-line candidate consumes one slot for each displayed line.
+
+
+## Recipes
+
+### Interactive file selector
+```bash
+fd --type f -g '*' . | /path/to/fwmenu.exe -p 'open file'
+```
+
+### Shell history completion (Zsh)
+```bash
+function interactive-history-selection {
+  selected=$(
+    cat ~/.histfile \
+    | /path/to/fwmenu.exe --escape-newlines --initial-text "$BUFFER" --reverse
+  )
+  if [ -n "$selected" ]; then
+    BUFFER="$selected"
+  fi
+}
+
+zle -N interactive-history-selection interactive-history-selection
+
+# Bind `ctrl+h` to interactive history selection.
+# Current input become initial filter for history entries.
+# Multi-line entries are supported via `--escape-newlines`
+bindkey -v '^h' interactive-history-selection
+```
