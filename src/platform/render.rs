@@ -203,6 +203,7 @@ pub(super) unsafe fn redraw_candidates(app: &App) {
 pub(super) unsafe fn render_candidates(app: &App) -> io::Result<()> {
     let width = app.config.window_width as i32;
     let height = app.layout.candidate_height;
+    let visible_candidates = app.visible_candidates();
     let surface = app
         .candidate_surface
         .as_ref()
@@ -234,27 +235,19 @@ pub(super) unsafe fn render_candidates(app: &App) -> io::Result<()> {
         };
         fill_pixels(pixels, width, height, &background, app.config.background);
 
-        for (visual_row, _found) in app
-            .matches
-            .iter()
-            .skip(app.first_visible)
-            .take(app.visible_rows())
-            .enumerate()
-        {
-            let result_index = app.first_visible + visual_row;
-            let top = visual_row as i32 * app.layout.row_height;
+        for row_geometry in &visible_candidates {
             let row = RECT {
                 left: app.layout.border_weight,
-                top,
+                top: row_geometry.top,
                 right: width - app.layout.border_weight,
-                bottom: top + app.layout.row_height,
+                bottom: row_geometry.top + row_geometry.height,
             };
             fill_pixels(
                 pixels,
                 width,
                 height,
                 &row,
-                app.candidate_colors(result_index).background,
+                app.candidate_colors(row_geometry.result_index).background,
             );
         }
     }
@@ -281,17 +274,10 @@ pub(super) unsafe fn render_candidates(app: &App) -> io::Result<()> {
             )
         };
     } else {
-        for (visual_row, found) in app
-            .matches
-            .iter()
-            .skip(app.first_visible)
-            .take(app.visible_rows())
-            .enumerate()
-        {
-            let result_index = app.first_visible + visual_row;
-            let row_top = visual_row as i32 * app.layout.row_height;
-            let text_top = row_top + app.config.candidate_padding.top as i32;
-            let candidate_colors = app.candidate_colors(result_index);
+        for row_geometry in &visible_candidates {
+            let found = &app.matches[row_geometry.result_index];
+            let text_top = row_geometry.top + app.config.candidate_padding.top as i32;
+            let candidate_colors = app.candidate_colors(row_geometry.result_index);
             let item = &app.candidates[found.candidate].text;
             text_ok &= unsafe {
                 draw_theme_highlighted(
@@ -302,6 +288,7 @@ pub(super) unsafe fn render_candidates(app: &App) -> io::Result<()> {
                     content_left,
                     text_top,
                     content_width,
+                    row_geometry.content_height,
                     app.layout.candidate_content_height,
                     color(candidate_colors.foreground),
                     selected_foreground,
@@ -386,35 +373,56 @@ unsafe fn draw_theme_highlighted(
     x: i32,
     y: i32,
     width: i32,
-    row_height: i32,
+    height: i32,
+    line_height: i32,
     base_color: COLORREF,
     matched_color: COLORREF,
 ) -> bool {
     let saved = unsafe { SaveDC(dc) };
-    unsafe { IntersectClipRect(dc, x, y, x + width, y + row_height) };
+    unsafe { IntersectClipRect(dc, x, y, x + width, y + height) };
     let mut cursor = x;
+    let mut line_y = y;
     let mut run = String::new();
     let mut run_is_match = false;
     let mut succeeded = true;
+    let draw_run = |text: &str, cursor: i32, line_y: i32, matched: bool| unsafe {
+        draw_theme_run(
+            theme,
+            dc,
+            text,
+            cursor,
+            line_y,
+            x + width,
+            line_height,
+            matched,
+            base_color,
+            matched_color,
+        )
+    };
 
     for (char_index, character) in text.chars().enumerate() {
+        if character == '\r' {
+            continue;
+        }
+        if character == '\n' {
+            if !run.is_empty() {
+                let (_, ok) = draw_run(&run, cursor, line_y, run_is_match);
+                succeeded &= ok;
+                run.clear();
+            }
+            cursor = x;
+            line_y += line_height;
+            run_is_match = false;
+            if line_y >= y + height {
+                break;
+            }
+            continue;
+        }
+
         let is_match = indices.binary_search(&char_index).is_ok();
         if !run.is_empty() && is_match != run_is_match {
-            let (width, ok) = unsafe {
-                draw_theme_run(
-                    theme,
-                    dc,
-                    &run,
-                    cursor,
-                    y,
-                    x + width,
-                    row_height,
-                    run_is_match,
-                    base_color,
-                    matched_color,
-                )
-            };
-            cursor += width;
+            let (run_width, ok) = draw_run(&run, cursor, line_y, run_is_match);
+            cursor += run_width;
             succeeded &= ok;
             run.clear();
         }
@@ -422,20 +430,7 @@ unsafe fn draw_theme_highlighted(
         run.push(character);
     }
     if !run.is_empty() {
-        let (_, ok) = unsafe {
-            draw_theme_run(
-                theme,
-                dc,
-                &run,
-                cursor,
-                y,
-                x + width,
-                row_height,
-                run_is_match,
-                base_color,
-                matched_color,
-            )
-        };
+        let (_, ok) = draw_run(&run, cursor, line_y, run_is_match);
         succeeded &= ok;
     }
     unsafe { RestoreDC(dc, saved) };

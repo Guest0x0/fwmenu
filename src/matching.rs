@@ -14,7 +14,15 @@ pub(crate) struct Match {
     pub(crate) indices: Vec<usize>,
 }
 
-pub(crate) fn parse_candidates(input: &str, separator: char) -> Vec<Candidate> {
+pub(crate) fn parse_candidates(
+    input: &str,
+    separator: char,
+    escape_newlines: bool,
+) -> Vec<Candidate> {
+    if escape_newlines && separator == '\n' {
+        return parse_candidates_with_escaped_newlines(input);
+    }
+
     input
         .split_terminator(separator)
         .map(|line| Candidate {
@@ -26,6 +34,42 @@ pub(crate) fn parse_candidates(input: &str, separator: char) -> Vec<Candidate> {
             .to_owned(),
         })
         .collect()
+}
+
+fn parse_candidates_with_escaped_newlines(input: &str) -> Vec<Candidate> {
+    let mut candidates = Vec::new();
+    let mut candidate = String::new();
+    let mut candidate_is_open = false;
+    let mut start = 0;
+
+    for (newline, _) in input.match_indices('\n') {
+        let mut line = &input[start..newline];
+        if let Some(without_carriage_return) = line.strip_suffix('\r') {
+            line = without_carriage_return;
+        }
+
+        if let Some(without_escape) = line.strip_suffix('\\') {
+            candidate.push_str(without_escape);
+            candidate.push('\n');
+            candidate_is_open = true;
+        } else {
+            candidate.push_str(line);
+            candidates.push(Candidate {
+                text: std::mem::take(&mut candidate),
+            });
+            candidate_is_open = false;
+        }
+        start = newline + 1;
+    }
+
+    if start < input.len() {
+        candidate.push_str(&input[start..]);
+        candidate_is_open = true;
+    }
+    if candidate_is_open {
+        candidates.push(Candidate { text: candidate });
+    }
+    candidates
 }
 
 pub(crate) fn fuzzy_matches(candidates: &[Candidate], query: &str) -> Vec<Match> {
@@ -110,7 +154,7 @@ mod tests {
     #[test]
     fn parses_lf_and_crlf_without_inventing_a_final_candidate() {
         assert_eq!(
-            parse_candidates("alpha\r\nbeta\n", '\n'),
+            parse_candidates("alpha\r\nbeta\n", '\n', false),
             vec![
                 Candidate {
                     text: "alpha".into()
@@ -124,7 +168,7 @@ mod tests {
 
     #[test]
     fn parses_candidates_with_a_custom_separator() {
-        let candidates = parse_candidates("alpha|beta\nline|gamma", '|');
+        let candidates = parse_candidates("alpha|beta\nline|gamma", '|', false);
         let texts: Vec<_> = candidates
             .iter()
             .map(|candidate| candidate.text.as_str())
@@ -134,12 +178,51 @@ mod tests {
 
     #[test]
     fn empty_input_has_no_candidates() {
-        assert!(parse_candidates("", '\n').is_empty());
+        assert!(parse_candidates("", '\n', false).is_empty());
+    }
+
+    #[test]
+    fn escaped_newlines_join_physical_lines_into_candidates() {
+        let candidates = parse_candidates(
+            "first line\\\nsecond line\nnext\\\r\nrow\ntrailing\\\n",
+            '\n',
+            true,
+        );
+
+        assert_eq!(
+            candidates,
+            [
+                Candidate {
+                    text: "first line\nsecond line".into(),
+                },
+                Candidate {
+                    text: "next\nrow".into(),
+                },
+                Candidate {
+                    text: "trailing\n".into(),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn escaped_newlines_are_opt_in() {
+        assert_eq!(
+            parse_candidates("first\\\nsecond\n", '\n', false),
+            [
+                Candidate {
+                    text: "first\\".into(),
+                },
+                Candidate {
+                    text: "second".into(),
+                },
+            ]
+        );
     }
 
     #[test]
     fn empty_query_preserves_input_order() {
-        let candidates = parse_candidates("zeta\nalpha\nbeta\n", '\n');
+        let candidates = parse_candidates("zeta\nalpha\nbeta\n", '\n', false);
         let matches = fuzzy_matches(&candidates, "");
         let texts: Vec<_> = matches
             .iter()
@@ -150,7 +233,7 @@ mod tests {
 
     #[test]
     fn fuzzy_query_filters_and_returns_highlights() {
-        let candidates = parse_candidates("Firefox\nFile Explorer\nTerminal\n", '\n');
+        let candidates = parse_candidates("Firefox\nFile Explorer\nTerminal\n", '\n', false);
         let matches = fuzzy_matches(&candidates, "fx");
         assert!(!matches.is_empty());
         assert!(matches.iter().all(|item| !item.indices.is_empty()));
@@ -163,7 +246,7 @@ mod tests {
 
     #[test]
     fn space_separated_patterns_match_independently() {
-        let candidates = parse_candidates("alphabet\nalpha\nbeta\n", '\n');
+        let candidates = parse_candidates("alphabet\nalpha\nbeta\n", '\n', false);
         let matches = fuzzy_matches(&candidates, "alp   bet");
 
         assert_eq!(matches.len(), 1);
@@ -173,7 +256,7 @@ mod tests {
 
     #[test]
     fn every_space_separated_pattern_must_match() {
-        let candidates = parse_candidates("red green blue\nred green\ngreen blue\n", '\n');
+        let candidates = parse_candidates("red green blue\nred green\ngreen blue\n", '\n', false);
         let matches = fuzzy_matches(&candidates, "red blue");
 
         assert_eq!(matches.len(), 1);
@@ -182,7 +265,7 @@ mod tests {
 
     #[test]
     fn derives_boundary_and_overlap_tie_breakers_from_each_pattern() {
-        let candidates = parse_candidates("abc\nabbc\nzabbcz\n", '\n');
+        let candidates = parse_candidates("abc\nabbc\nzabbcz\n", '\n', false);
         let matches = fuzzy_matches(&candidates, "ab bc");
         let find = |text: &str| {
             matches
@@ -203,7 +286,7 @@ mod tests {
 
     #[test]
     fn treats_interleaved_fuzzy_match_spans_as_overlapping() {
-        let candidates = parse_candidates("abc\nacb\n", '\n');
+        let candidates = parse_candidates("abc\nacb\n", '\n', false);
         let matches = fuzzy_matches(&candidates, "ac b");
         let find = |text: &str| {
             matches

@@ -287,11 +287,12 @@ struct RawNonSelectedColors {
 
 impl Config {
     #[cfg(windows)]
-    pub fn load_from_command_line() -> Result<(Self, String, char), String> {
+    pub fn load_from_command_line() -> Result<(Self, String, char, bool), String> {
         let Arguments {
             config_path,
             prompt,
             input_separator,
+            escape_newlines,
         } = parse_arguments(env::args_os().skip(1))?;
         let path_was_explicit = config_path.is_some();
         let path = config_path.or_else(default_config_path);
@@ -310,7 +311,7 @@ impl Config {
             },
             None => Ok(Self::default()),
         }?;
-        Ok((config, prompt, input_separator))
+        Ok((config, prompt, input_separator, escape_newlines))
     }
 
     fn from_json(json: &str) -> Result<Self, String> {
@@ -447,6 +448,7 @@ struct Arguments {
     config_path: Option<PathBuf>,
     prompt: String,
     input_separator: char,
+    escape_newlines: bool,
 }
 
 fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments, String> {
@@ -454,8 +456,14 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
     let mut config_path = None;
     let mut prompt = None;
     let mut input_separator = None;
+    let mut escape_newlines = false;
     while let Some(argument) = args.next() {
-        if argument == "--config" || argument == "-c" {
+        if argument == "--escape-newlines" {
+            if escape_newlines {
+                return Err("--escape-newlines may only be specified once".to_owned());
+            }
+            escape_newlines = true;
+        } else if argument == "--config" || argument == "-c" {
             if config_path.is_some() {
                 return Err("--config may only be specified once".to_owned());
             }
@@ -513,10 +521,15 @@ fn parse_arguments(args: impl IntoIterator<Item = OsString>) -> Result<Arguments
             return Err(format!("unknown argument: {}", argument.to_string_lossy()));
         }
     }
+    let input_separator = input_separator.unwrap_or('\n');
+    if escape_newlines && input_separator != '\n' {
+        return Err("--escape-newlines requires newline input separation".to_owned());
+    }
     Ok(Arguments {
         config_path,
         prompt: prompt.unwrap_or_default(),
-        input_separator: input_separator.unwrap_or('\n'),
+        input_separator,
+        escape_newlines,
     })
 }
 
@@ -723,6 +736,7 @@ mod tests {
                 config_path: Some(PathBuf::from("menu.json")),
                 prompt: "Run".to_owned(),
                 input_separator: '\n',
+                escape_newlines: false,
             }
         );
         assert_eq!(
@@ -735,9 +749,15 @@ mod tests {
                 config_path: Some(PathBuf::from("other.json")),
                 prompt: "Choose".to_owned(),
                 input_separator: '\n',
+                escape_newlines: false,
             }
         );
         assert_eq!(parse_arguments([]).unwrap().prompt, "");
+        assert!(
+            parse_arguments([OsString::from("--escape-newlines")])
+                .unwrap()
+                .escape_newlines
+        );
         assert_eq!(
             parse_arguments([OsString::from("--input-separator"), OsString::from("|"),])
                 .unwrap()
@@ -751,6 +771,20 @@ mod tests {
             '🦀'
         );
         assert!(parse_arguments([OsString::from("--prompt")]).is_err());
+        assert!(
+            parse_arguments([
+                OsString::from("--escape-newlines"),
+                OsString::from("--escape-newlines"),
+            ])
+            .is_err()
+        );
+        assert!(
+            parse_arguments([
+                OsString::from("--escape-newlines"),
+                OsString::from("--separator=|"),
+            ])
+            .is_err()
+        );
         assert!(parse_arguments([OsString::from("-s")]).is_err());
         assert!(parse_arguments([OsString::from("--separator=")]).is_err());
         assert!(

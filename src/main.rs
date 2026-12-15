@@ -14,15 +14,16 @@ mod stdin;
 
 #[cfg(windows)]
 fn main() {
-    let (config, prompt, input_separator) = match config::Config::load_from_command_line() {
-        Ok(options) => options,
-        Err(error) => {
-            eprintln!("fwmenu: {error}");
-            std::process::exit(2);
-        }
-    };
+    let (config, prompt, input_separator, escape_newlines) =
+        match config::Config::load_from_command_line() {
+            Ok(options) => options,
+            Err(error) => {
+                eprintln!("fwmenu: {error}");
+                std::process::exit(2);
+            }
+        };
 
-    match platform::run(config, prompt, input_separator) {
+    match platform::run(config, prompt, input_separator, escape_newlines) {
         Ok(Some(selection)) => {
             let mut stdout = io::stdout().lock();
             if writeln!(stdout, "{selection}")

@@ -2,7 +2,10 @@ use std::io::{self, IsTerminal, Read};
 
 use crate::matching::{Candidate, parse_candidates};
 
-pub(crate) fn read_candidates(separator: char) -> io::Result<Vec<Candidate>> {
+pub(crate) fn read_candidates(
+    separator: char,
+    escape_newlines: bool,
+) -> io::Result<Vec<Candidate>> {
     let mut stdin = io::stdin();
     if stdin.is_terminal() {
         return Ok(Vec::new());
@@ -16,5 +19,5 @@ pub(crate) fn read_candidates(separator: char) -> io::Result<Vec<Candidate>> {
         }
         return Err(error);
     }
-    Ok(parse_candidates(&input, separator))
+    Ok(parse_candidates(&input, separator, escape_newlines))
 }

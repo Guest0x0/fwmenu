@@ -67,8 +67,20 @@ When `fwmenu` loses focus, it will exit automatically without selecting anything
 - `--input-separator CHAR`, `--separator CHAR`, or `-s CHAR`:
   split candidates using `CHAR` instead of newline from standard input.
   Currently only single unicode character separator is supported.
+- `--escape-newlines`: with the default newline separator, treat a backslash
+  immediately before a newline as an escape marker. The backslash is removed
+  and the newline becomes part of the candidate instead of separating it.
 - `--config PATH`, `-c PATH`, or `--config=PATH`:
   specify a custom config file path instead of the default one
+
+For example, with `--escape-newlines`, this input contains two candidates; the
+first candidate is displayed on two lines:
+
+```text
+first line\
+second line
+another candidate
+```
 
 ## Configuration
 
@@ -135,5 +147,6 @@ resolved `non_selected` colors, and omitting `secondary` entirely disables
 alternating styles.
 
 Font size and window width are measured in pixels. `window_width` may be
-between 200 and 16384. The window height is derived automatically from
-`candidate_count`, which may be between 1 and 100.
+between 200 and 16384. `candidate_count`, which may be between 1 and 100,
+controls the maximum number of candidate text lines displayed at once. A
+multi-line candidate consumes one slot for each displayed line.

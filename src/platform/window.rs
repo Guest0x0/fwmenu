@@ -146,11 +146,11 @@ pub(super) unsafe extern "system" fn window_proc(
             0
         }
         MSG_PAGE_UP => {
-            app.move_selection(-(app.visible_rows() as isize));
+            app.move_selection(-(app.page_size() as isize));
             0
         }
         MSG_PAGE_DOWN => {
-            app.move_selection(app.visible_rows() as isize);
+            app.move_selection(app.page_size() as isize);
             0
         }
         MSG_CYCLE_UP => {
@@ -223,14 +223,15 @@ pub(super) unsafe extern "system" fn candidate_window_proc(
         }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             let y = hiword(lparam as usize) as i16 as i32;
-            if y >= 0 && y < app.layout.candidate_height - app.layout.border_weight {
-                let row = (y / app.layout.row_height) as usize + app.first_visible;
-                if row < app.matches.len() {
-                    app.selected = row;
-                    unsafe { redraw_candidates(app) };
-                    if message == WM_LBUTTONDBLCLK {
-                        app.accept(app.window);
-                    }
+            let clicked = app
+                .visible_candidates()
+                .into_iter()
+                .find(|row| y >= row.top && y < row.top + row.height);
+            if let Some(row) = clicked {
+                app.selected = row.result_index;
+                unsafe { redraw_candidates(app) };
+                if message == WM_LBUTTONDBLCLK {
+                    app.accept(app.window);
                 }
             }
             0

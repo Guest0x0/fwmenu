@@ -48,7 +48,6 @@ struct Layout {
     edit_height: i32,
     edit_control_height: i32,
     input_vertical_padding: i32,
-    row_height: i32,
     candidate_content_height: i32,
     input_height: i32,
     candidate_height: i32,
@@ -78,13 +77,21 @@ impl Layout {
             edit_height,
             edit_control_height,
             input_vertical_padding,
-            row_height,
             candidate_content_height,
             input_height,
             candidate_height,
             client_height,
         }
     }
+}
+
+#[derive(Clone, Copy)]
+struct VisibleCandidate {
+    result_index: usize,
+    top: i32,
+    height: i32,
+    content_height: i32,
+    fully_visible: bool,
 }
 
 struct App {
@@ -161,17 +168,78 @@ impl App {
         self.first_visible = 0;
     }
 
-    fn visible_rows(&self) -> usize {
-        self.config.candidate_count
+    fn candidate_line_count(&self, result_index: usize) -> usize {
+        let candidate = self.matches[result_index].candidate;
+        self.candidates[candidate]
+            .text
+            .bytes()
+            .filter(|byte| *byte == b'\n')
+            .count()
+            + 1
+    }
+
+    fn visible_candidates_from(&self, first: usize) -> Vec<VisibleCandidate> {
+        let mut remaining_lines = self.config.candidate_count;
+        let mut top = 0;
+        let mut visible = Vec::new();
+
+        for result_index in first..self.matches.len() {
+            if remaining_lines == 0 {
+                break;
+            }
+            let line_count = self.candidate_line_count(result_index);
+            let displayed_lines = line_count.min(remaining_lines);
+            let content_height = self.layout.candidate_content_height * displayed_lines as i32;
+            let height = content_height
+                + self.config.candidate_padding.top as i32
+                + self.config.candidate_padding.bottom as i32;
+            visible.push(VisibleCandidate {
+                result_index,
+                top,
+                height,
+                content_height,
+                fully_visible: displayed_lines == line_count,
+            });
+            top += height;
+            remaining_lines -= displayed_lines;
+        }
+        visible
+    }
+
+    fn visible_candidates(&self) -> Vec<VisibleCandidate> {
+        self.visible_candidates_from(self.first_visible)
+    }
+
+    fn page_size(&self) -> usize {
+        self.visible_candidates().len().max(1)
     }
 
     fn keep_selection_visible(&mut self) {
-        let rows = self.visible_rows();
         if self.selected < self.first_visible {
             self.first_visible = self.selected;
-        } else if self.selected >= self.first_visible + rows {
-            self.first_visible = self.selected + 1 - rows;
+            return;
         }
+
+        let selection_is_fully_visible = self
+            .visible_candidates()
+            .iter()
+            .any(|row| row.result_index == self.selected && row.fully_visible);
+        if selection_is_fully_visible {
+            return;
+        }
+
+        let line_budget = self.config.candidate_count;
+        let mut used_lines = self.candidate_line_count(self.selected).min(line_budget);
+        let mut first = self.selected;
+        while first > self.first_visible {
+            let previous_lines = self.candidate_line_count(first - 1);
+            if previous_lines > line_budget - used_lines {
+                break;
+            }
+            used_lines += previous_lines;
+            first -= 1;
+        }
+        self.first_visible = first;
     }
 
     fn move_selection(&mut self, amount: isize) {
@@ -251,6 +319,7 @@ pub(super) fn run(
     config: Config,
     prompt: String,
     input_separator: char,
+    escape_newlines: bool,
 ) -> io::Result<Option<String>> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -363,7 +432,10 @@ pub(super) fn run(
             .name("fwmenu-stdin".to_owned())
             .spawn(move || {
                 if input_sender
-                    .send(crate::stdin::read_candidates(input_separator))
+                    .send(crate::stdin::read_candidates(
+                        input_separator,
+                        escape_newlines,
+                    ))
                     .is_ok()
                 {
                     PostMessageW(window_handle as HWND, MSG_INPUT_READY, 0, 0);
